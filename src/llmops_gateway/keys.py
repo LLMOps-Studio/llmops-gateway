@@ -38,7 +38,8 @@ class ApiKey(BaseModel):
     admin: bool = False
 
     def allows_model(self, model: str) -> bool:
-        return any(fnmatch.fnmatchcase(model, p) for p in self.models)
+        names = {model, model.removesuffix(":latest")}
+        return any(fnmatch.fnmatchcase(n, p) for n in names for p in self.models)
 
     @property
     def label(self) -> str:

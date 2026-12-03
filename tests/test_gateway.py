@@ -295,3 +295,15 @@ def test_metrics_expose_key_label(make_client):
         text = c.get("/metrics").text
     assert 'key="support/refund-bot"' in text
     assert "gateway_overhead_seconds" in text
+
+
+def test_latest_suffix_resolves_alias(make_client):
+    # Ollama clients send "mock:latest" for "mock".
+    with make_client() as c:
+        r = c.post(
+            "/api/generate",
+            json={"model": "mock:latest", "prompt": "x", "stream": False},
+            headers=auth("bot"),
+        )
+    assert r.status_code == 200
+    assert r.json()["response"] == "mock answer: x"

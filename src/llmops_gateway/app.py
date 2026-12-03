@@ -174,7 +174,11 @@ def create_app(
         capped = cap if not max_tokens or max_tokens <= 0 else min(max_tokens, cap)
         return Admitted(
             key=key,
-            alias=model,
+            alias=(
+                model.removesuffix(":latest")
+                if model.removesuffix(":latest") in cfg.models
+                else model
+            ),
             provider=providers[pname],
             upstream_model=upstream,
             max_tokens=capped,

@@ -85,9 +85,12 @@ class GatewayConfig(BaseModel):
     def resolve(self, model: str) -> tuple[str, ProviderConfig, str]:
         """Return (provider name, provider config, upstream model) for a model."""
         alias = self.models.get(model)
+        if alias is None and model.endswith(":latest"):
+            # Ollama clients add ":latest" to names without a tag.
+            alias = self.models.get(model.removesuffix(":latest"))
         if alias is not None:
             name = alias.provider
-            upstream = alias.model or model
+            upstream = alias.model or model.removesuffix(":latest")
         elif self.default_provider:
             name = self.default_provider
             upstream = model
