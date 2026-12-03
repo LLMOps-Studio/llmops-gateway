@@ -93,6 +93,12 @@ def create_app(
             client = httpx.AsyncClient(timeout=pcfg.timeout_s, transport=transport)
             clients.append(client)
             providers[name] = build_provider(name, pcfg, client)
+        if cfg.require_auth and len(keys) == 0:
+            log.warning(
+                "Authentication is on but no API keys are loaded (keys file: %r). "
+                "Every LLM request will get HTTP 401.",
+                cfg.keys_file,
+            )
         yield
         for client in clients:
             await client.aclose()

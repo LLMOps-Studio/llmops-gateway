@@ -307,3 +307,23 @@ def test_latest_suffix_resolves_alias(make_client):
         )
     assert r.status_code == 200
     assert r.json()["response"] == "mock answer: x"
+
+
+def test_warns_when_auth_on_and_no_keys(caplog, upstreams):
+    import httpx
+    from conftest import base_config
+    from fastapi.testclient import TestClient
+
+    from llmops_gateway.app import create_app
+    from llmops_gateway.keys import KeyStore
+    from llmops_gateway.limits import MemoryLimits
+
+    app = create_app(
+        cfg=base_config(),
+        keys=KeyStore([]),
+        limits=MemoryLimits(),
+        transport=httpx.MockTransport(upstreams),
+    )
+    with caplog.at_level("WARNING", logger="llmops_gateway"), TestClient(app):
+        pass
+    assert "no API keys are loaded" in caplog.text
