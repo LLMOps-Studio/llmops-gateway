@@ -1,0 +1,47 @@
+# LLMOps Gateway configuration. Copy to config/gateway.yaml and edit.
+# Environment overrides: EGRESS_MODE, EGRESS_ALLOWLIST, GATEWAY_KEYS_FILE,
+# GATEWAY_REQUIRE_AUTH, VALKEY_URL, <PROVIDER>_BASE_URL.
+
+egress:
+  # local-only: only providers with local: true are reachable.
+  # allowlist:  local providers + remote providers whose host is listed.
+  mode: local-only
+  allowlist:
+    - api.groq.com
+
+providers:
+  ollama:
+    kind: ollama
+    base_url: http://ollama:11434
+    local: true
+  mock:
+    kind: mock
+    local: true
+    latency_ms: {p50: 300, p95: 900}
+  groq:
+    kind: openai_compat
+    base_url: https://api.groq.com/openai/v1
+    api_key_env: GROQ_API_KEY
+    local: false
+  anthropic:
+    kind: anthropic
+    base_url: https://api.anthropic.com
+    api_key_env: ANTHROPIC_API_KEY
+    local: false
+
+# Model names without an alias go to this provider (any local Ollama model).
+default_provider: ollama
+
+models:
+  mock: {provider: mock}
+  groq-llama-3.3-70b: {provider: groq, model: llama-3.3-70b-versatile}
+  claude-haiku: {provider: anthropic, model: claude-haiku-5-5}
+
+limits:
+  max_input_tokens: 8192
+  max_output_tokens: 2048
+  default_rpm: 60
+  default_daily_tokens: 500000
+
+keys_file: config/keys.yaml
+require_auth: true

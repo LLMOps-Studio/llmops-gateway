@@ -1,1 +1,175 @@
-# llmops-gateway
+# LLMOps Gateway
+
+> Part of **[LLMOps Studio](https://github.com/LLMOps-Studio/llmops-platform)**: an on-prem station that measures LLM reliability with statistics and blocks bad releases in CI.
+
+**One controlled entry point for every LLM call: API keys, limits, egress control and p50/p95 metrics per agent.**
+
+> **Language note.** This README uses ASD-STE100 Simplified Technical English: short sentences, active voice, one meaning for each word.
+
+## Contents
+
+- [Highlights](#highlights)
+- [Role in LLMOps Studio](#role-in-llmops-studio)
+- [Quick start](#quick-start)
+- [API](#api)
+- [Configuration](#configuration)
+- [Security model](#security-model)
+- [Metrics](#metrics)
+- [Design decisions](#design-decisions)
+- [Tests](#tests)
+- [License](#license)
+
+## Highlights
+
+| Area | Function |
+|---|---|
+| Two API surfaces | OpenAI-compatible `/v1` and Ollama-compatible `/api`. Existing Ollama clients change only `OLLAMA_HOST`. |
+| Providers | `ollama`, `openai_compat` (vLLM, Groq, OpenRouter, OpenAI), `anthropic`, `mock`. |
+| API keys | SHA-256 hashes only. Each key has a team, an optional agent and a model allowlist. |
+| Limits | Sliding-window requests per minute, daily token budget, input size limit, `max_tokens` cap. |
+| Egress control | `local-only` blocks every provider outside the deployment with HTTP 403. |
+| Metrics | Request time, time to first token, tokens and gateway overhead, labelled by `team/agent`. |
+| Mock provider | Log-normal latency with a set p50 and p95. CI and load tests need no GPU and no paid API. |
+
+## Role in LLMOps Studio
+
+```mermaid
+flowchart LR
+  labs[Labs and agents] -->|OLLAMA_HOST or /v1| gw[llmops-gateway]
+  ci[CI gate runner] -->|/v1 + key| gw
+  gw --> ollama[(Ollama, local)]
+  gw --> mock[(Mock, local)]
+  gw -. allowlist mode only .-> remote[(Groq / Anthropic)]
+  gw --> prom[Prometheus]
+```
+
+All LLM calls of the platform go through the gateway. Thus the platform measures latency and tokens at one point, and controls egress at one point.
+
+## Quick start
+
+Prerequisites: Docker, or Python 3.11+.
+
+1. Copy the example configuration:
+   ```bash
+   cp config/gateway.example.yaml config/gateway.yaml
+   ```
+2. Create an API key. The command prints the key once and prints a `keys.yaml` entry with the hash:
+   ```bash
+   pip install -e .
+   llmops-gateway keygen --name refund-bot --team support --agent refund-bot \
+       --models 'qwen2.5:*' mock --rpm 120 --daily-tokens 200000
+   ```
+3. Put the entry under `keys:` in `config/keys.yaml`.
+4. Start the gateway:
+   ```bash
+   GATEWAY_CONFIG=config/gateway.yaml llmops-gateway serve --port 8080
+   ```
+5. Send a request:
+   ```bash
+   curl -s localhost:8080/v1/chat/completions \
+     -H "Authorization: Bearer $KEY" -H 'content-type: application/json' \
+     -d '{"model":"mock","messages":[{"role":"user","content":"ping"}]}'
+   ```
+
+With Docker:
+
+```bash
+docker build -t llmops-gateway .
+docker run -p 8080:8080 -v $PWD/config/keys.yaml:/etc/llmops-gateway/keys.yaml:ro llmops-gateway
+```
+
+## API
+
+| Method | Path | Function |
+|---|---|---|
+| GET | `/health` | Gives status, egress mode and the number of loaded keys. No key is necessary. |
+| GET | `/metrics` | Gives Prometheus metrics. |
+| GET | `/v1/models` | Lists the models that the key can use. |
+| POST | `/v1/chat/completions` | OpenAI chat format. `stream: true` gives server-sent events. |
+| GET | `/api/tags` | Ollama model list, filtered by the key. Aliases are added. |
+| POST | `/api/chat`, `/api/generate` | Ollama format. Ollama models pass through. Other providers are translated. |
+| POST | `/api/embed`, `/api/embeddings` | Ollama embeddings. |
+| POST | `/api/show` | Ollama model details. |
+| POST | `/api/pull` | Downloads a model. Only admin keys can do this. |
+
+Send the key as `Authorization: Bearer <key>` or as `X-API-Key: <key>`.
+
+Error responses use one format:
+
+```json
+{"error": {"message": "More than 60 requests per minute.", "type": "gateway", "code": "rate_limited"}}
+```
+
+| Code | HTTP | Cause |
+|---|---|---|
+| `invalid_api_key` | 401 | The key is missing or is not known. |
+| `model_not_allowed` | 403 | The model is not in the allowlist of the key. |
+| `egress_blocked` | 403 | The provider is outside the deployment and the egress mode does not permit it. |
+| `model_not_found` | 404 | The model has no alias and there is no default provider. |
+| `input_too_large` | 413 | The input is larger than `limits.max_input_tokens`. |
+| `rate_limited` | 429 | The key sent more requests than its rpm. The response has `Retry-After`. |
+| `token_budget_exceeded` | 429 | The key used all of its daily token budget. |
+| `upstream_error` | 502 | The provider gave an error or is not available. |
+
+## Configuration
+
+The gateway reads one YAML file. Refer to [`config/gateway.example.yaml`](config/gateway.example.yaml).
+
+| Environment variable | Function |
+|---|---|
+| `GATEWAY_CONFIG` | Path of the YAML file. |
+| `GATEWAY_KEYS_FILE` | Path of the keys file. |
+| `GATEWAY_REQUIRE_AUTH` | `false` accepts requests without a key. Use only for local development. |
+| `EGRESS_MODE` | `local-only` or `allowlist`. |
+| `EGRESS_ALLOWLIST` | Comma-separated remote hosts for `allowlist` mode. |
+| `VALKEY_URL` | Shared limits for all replicas. Without it, limits are in memory. |
+| `<PROVIDER>_BASE_URL` | Overrides the URL of a provider, for example `OLLAMA_BASE_URL`. |
+| `MOCK_SEED` | Makes the mock latency sequence repeatable. |
+
+Model names without an alias go to `default_provider`. Thus any local Ollama model is available without configuration.
+
+## Security model
+
+| Layer | Control |
+|---|---|
+| Authentication | API keys with high entropy. The gateway keeps only the SHA-256 hash and compares in constant time. |
+| Authorization | Model allowlist for each key (glob patterns). Admin flag for model downloads. |
+| Abuse limits | Requests per minute, daily tokens, input size, output `max_tokens` cap. |
+| Data egress | `local-only` mode blocks remote providers before the gateway opens a connection. |
+| Privacy | Metrics and logs record the key label, model and token counts. They do not record prompts or answers. |
+
+## Metrics
+
+| Metric | Type | Labels |
+|---|---|---|
+| `llm_request_seconds` | histogram | model, provider, key, status |
+| `llm_ttft_seconds` | histogram | model, provider, key |
+| `gateway_overhead_seconds` | histogram | provider |
+| `llm_tokens_total` | counter | model, key, direction |
+| `gateway_rejected_total` | counter | key, reason |
+
+Example p95 query for one agent:
+
+```promql
+histogram_quantile(0.95, sum by (le) (rate(llm_request_seconds_bucket{key="support/refund-bot"}[5m])))
+```
+
+## Design decisions
+
+- **A thin gateway, not a LiteLLM replacement.** The platform must own the measurement point and the egress decision. For many providers in production, put LiteLLM behind this gateway as an `openai_compat` provider.
+- **Ollama compatibility.** Labs use LangChain and Ollama clients. The `/api` surface routes them through the gateway with no code change.
+- **SHA-256 for API keys.** API keys are random and long. A slow password hash gives no added protection for them.
+- **Valkey, not Redis.** Valkey has a BSD licence and speaks the same protocol.
+
+## Tests
+
+```bash
+pip install -e ".[dev]"
+pytest -q
+```
+
+The tests use a fake upstream transport. They need no network, no GPU and no Valkey.
+
+## License
+
+MIT. Refer to [LICENSE](LICENSE).
