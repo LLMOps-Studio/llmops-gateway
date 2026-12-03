@@ -6,45 +6,36 @@ import json
 from collections.abc import AsyncIterator
 from typing import Any
 
-from .base import ChatResult, Provider, StreamEvent
-
-# Request fields that are forwarded unchanged.
-_PASS = (
-    "messages",
-    "temperature",
-    "top_p",
-    "max_tokens",
-    "stop",
-    "seed",
-    "response_format",
-    "tools",
-    "tool_choice",
-    "presence_penalty",
-    "frequency_penalty",
-)
+from ..models import ChatResult, StreamEvent
+from .base import Provider
 
 
 class OpenAICompatProvider(Provider):
-    def _headers(self) -> dict[str, str]:
-        key = self.cfg.api_key
-        return {"Authorization": f"Bearer {key}"} if key else {}
+    # Request fields that are forwarded unchanged.
+    FORWARDED_FIELDS = (
+        "messages",
+        "temperature",
+        "top_p",
+        "max_tokens",
+        "stop",
+        "seed",
+        "response_format",
+        "tools",
+        "tool_choice",
+        "presence_penalty",
+        "frequency_penalty",
+    )
+    SSE_DATA = "data:"
+    SSE_DONE = "[DONE]"
 
-    def _body(self, model: str, req: dict[str, Any], stream: bool) -> dict[str, Any]:
-        body = {k: req[k] for k in _PASS if k in req}
-        body["model"] = model
-        body["stream"] = stream
-        if stream:
-            body["stream_options"] = {"include_usage": True}
-        return body
-
-    async def chat(self, model: str, req: dict[str, Any]) -> ChatResult:
-        resp = await self.client.post(
-            f"{self.cfg.base_url}/chat/completions",
-            json=self._body(model, req, False),
+    async def chat(self, model: str, request: dict[str, Any]) -> ChatResult:
+        response = await self.client.post(
+            f"{self.config.base_url}/chat/completions",
+            json=self._body(model, request, stream=False),
             headers=self._headers(),
         )
-        self.raise_for(resp)
-        data = resp.json()
+        self.raise_for(response)
+        data = response.json()
         choice = (data.get("choices") or [{}])[0]
         usage = data.get("usage") or {}
         return ChatResult(
@@ -55,40 +46,56 @@ class OpenAICompatProvider(Provider):
         )
 
     async def stream(
-        self, model: str, req: dict[str, Any]
+        self, model: str, request: dict[str, Any]
     ) -> AsyncIterator[StreamEvent]:
-        finish: str | None = None
+        finish_reason: str | None = None
         async with self.client.stream(
             "POST",
-            f"{self.cfg.base_url}/chat/completions",
-            json=self._body(model, req, True),
+            f"{self.config.base_url}/chat/completions",
+            json=self._body(model, request, stream=True),
             headers=self._headers(),
-        ) as resp:
-            if resp.status_code >= 400:
-                await resp.aread()
-                self.raise_for(resp)
-            async for line in resp.aiter_lines():
-                if not line.startswith("data:"):
+        ) as response:
+            if response.status_code >= 400:
+                await response.aread()
+                self.raise_for(response)
+            async for line in response.aiter_lines():
+                if not line.startswith(self.SSE_DATA):
                     continue
-                payload = line[5:].strip()
-                if payload == "[DONE]":
+                payload = line[len(self.SSE_DATA) :].strip()
+                if payload == self.SSE_DONE:
                     break
                 chunk = json.loads(payload)
                 for choice in chunk.get("choices") or []:
                     text = (choice.get("delta") or {}).get("content") or ""
                     if text:
                         yield StreamEvent(delta=text)
-                    finish = choice.get("finish_reason") or finish
+                    finish_reason = choice.get("finish_reason") or finish_reason
                 if usage := chunk.get("usage"):
                     yield StreamEvent(
                         prompt_tokens=usage.get("prompt_tokens", 0) or 0,
                         completion_tokens=usage.get("completion_tokens", 0) or 0,
-                        finish_reason=finish or "stop",
+                        finish_reason=finish_reason or "stop",
                     )
 
     async def list_models(self) -> list[str]:
-        resp = await self.client.get(
-            f"{self.cfg.base_url}/models", headers=self._headers(), timeout=10
+        response = await self.client.get(
+            f"{self.config.base_url}/models", headers=self._headers(), timeout=10
         )
-        self.raise_for(resp)
-        return [m["id"] for m in resp.json().get("data", [])]
+        self.raise_for(response)
+        return [model["id"] for model in response.json().get("data", [])]
+
+    def _headers(self) -> dict[str, str]:
+        api_key = self.config.api_key
+        return {"Authorization": f"Bearer {api_key}"} if api_key else {}
+
+    def _body(
+        self, model: str, request: dict[str, Any], stream: bool
+    ) -> dict[str, Any]:
+        body = {
+            name: request[name] for name in self.FORWARDED_FIELDS if name in request
+        }
+        body["model"] = model
+        body["stream"] = stream
+        if stream:
+            body["stream_options"] = {"include_usage": True}
+        return body

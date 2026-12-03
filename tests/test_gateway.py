@@ -1,6 +1,12 @@
 import json
 
-from conftest import auth
+import httpx
+from conftest import auth, base_config
+from fastapi.testclient import TestClient
+
+from llmops_gateway.app import GatewayApp
+from llmops_gateway.keys import KeyStore
+from llmops_gateway.limits import MemoryRateLimiter
 
 CHAT = {"messages": [{"role": "user", "content": "hello"}]}
 
@@ -310,20 +316,29 @@ def test_latest_suffix_resolves_alias(make_client):
 
 
 def test_warns_when_auth_on_and_no_keys(caplog, upstreams):
-    import httpx
-    from conftest import base_config
-    from fastapi.testclient import TestClient
-
-    from llmops_gateway.app import create_app
-    from llmops_gateway.keys import KeyStore
-    from llmops_gateway.limits import MemoryLimits
-
-    app = create_app(
-        cfg=base_config(),
+    app = GatewayApp(
+        config=base_config(),
         keys=KeyStore([]),
-        limits=MemoryLimits(),
+        limiter=MemoryRateLimiter(),
         transport=httpx.MockTransport(upstreams),
-    )
+    ).build()
     with caplog.at_level("WARNING", logger="llmops_gateway"), TestClient(app):
         pass
     assert "no API keys are loaded" in caplog.text
+
+
+def test_upstream_error_is_502_and_recorded_as_error(make_client):
+    # The fake upstream answers 404 for every path of an unknown host.
+    providers = base_config().model_dump()["providers"]
+    providers["ollama"]["base_url"] = "http://ollama-down"
+    with make_client(providers=providers) as c:
+        r = c.post(
+            "/v1/chat/completions",
+            json={**CHAT, "model": "qwen2.5:7b"},
+            headers=auth("ci"),
+        )
+        metrics = c.get("/metrics").text
+    assert r.status_code == 502
+    assert r.json()["error"]["code"] == "upstream_error"
+    assert 'status="upstream_error"' in metrics
+    assert 'status="ok"' not in metrics

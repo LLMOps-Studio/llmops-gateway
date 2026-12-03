@@ -1,63 +1,61 @@
-"""Anthropic Messages API. Streaming is served as one chunk (base class)."""
+"""Anthropic Messages API. Streaming is served as one delta (base class)."""
 
 from __future__ import annotations
 
 from typing import Any
 
-from .base import ChatResult, Provider, text_of
-
-API_VERSION = "2023-06-01"
-_FINISH = {"end_turn": "stop", "stop_sequence": "stop", "max_tokens": "length"}
+from ..models import ChatMessages, ChatResult
+from .base import Provider
 
 
 class AnthropicProvider(Provider):
-    default_max_tokens = 1024
+    API_VERSION = "2023-06-01"
+    DEFAULT_MAX_TOKENS = 1024
+    FINISH_REASONS = {
+        "end_turn": "stop",
+        "stop_sequence": "stop",
+        "max_tokens": "length",
+    }
 
-    def _body(self, model: str, req: dict[str, Any]) -> dict[str, Any]:
-        system = [
-            text_of(m.get("content"))
-            for m in req.get("messages", [])
-            if m.get("role") == "system"
-        ]
-        messages = [
-            {"role": m["role"], "content": text_of(m.get("content"))}
-            for m in req.get("messages", [])
-            if m.get("role") in ("user", "assistant")
-        ]
-        body: dict[str, Any] = {
-            "model": model,
-            "messages": messages,
-            "max_tokens": req.get("max_tokens") or self.default_max_tokens,
-        }
-        if system:
-            body["system"] = "\n\n".join(system)
-        for k in ("temperature", "top_p"):
-            if req.get(k) is not None:
-                body[k] = req[k]
-        if stop := req.get("stop"):
-            body["stop_sequences"] = stop if isinstance(stop, list) else [stop]
-        return body
-
-    async def chat(self, model: str, req: dict[str, Any]) -> ChatResult:
-        resp = await self.client.post(
-            f"{self.cfg.base_url}/v1/messages",
-            json=self._body(model, req),
+    async def chat(self, model: str, request: dict[str, Any]) -> ChatResult:
+        response = await self.client.post(
+            f"{self.config.base_url}/v1/messages",
+            json=self._body(model, request),
             headers={
-                "x-api-key": self.cfg.api_key,
-                "anthropic-version": API_VERSION,
+                "x-api-key": self.config.api_key,
+                "anthropic-version": self.API_VERSION,
             },
         )
-        self.raise_for(resp)
-        data = resp.json()
+        self.raise_for(response)
+        data = response.json()
         text = "".join(
-            b.get("text", "")
-            for b in data.get("content", [])
-            if b.get("type") == "text"
+            block.get("text", "")
+            for block in data.get("content", [])
+            if block.get("type") == "text"
         )
         usage = data.get("usage") or {}
         return ChatResult(
             content=text,
             prompt_tokens=usage.get("input_tokens", 0) or 0,
             completion_tokens=usage.get("output_tokens", 0) or 0,
-            finish_reason=_FINISH.get(data.get("stop_reason") or "", "stop"),
+            finish_reason=self.FINISH_REASONS.get(
+                data.get("stop_reason") or "", "stop"
+            ),
         )
+
+    def _body(self, model: str, request: dict[str, Any]) -> dict[str, Any]:
+        messages = ChatMessages.normalize(request.get("messages", []))
+        system = [m["content"] for m in messages if m["role"] == "system"]
+        body: dict[str, Any] = {
+            "model": model,
+            "messages": [m for m in messages if m["role"] in ("user", "assistant")],
+            "max_tokens": request.get("max_tokens") or self.DEFAULT_MAX_TOKENS,
+        }
+        if system:
+            body["system"] = "\n\n".join(system)
+        for name in ("temperature", "top_p"):
+            if request.get(name) is not None:
+                body[name] = request[name]
+        if stop := request.get("stop"):
+            body["stop_sequences"] = stop if isinstance(stop, list) else [stop]
+        return body

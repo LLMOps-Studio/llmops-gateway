@@ -7,67 +7,38 @@ the upstream reports.
 
 from __future__ import annotations
 
+from abc import ABC, abstractmethod
 from collections.abc import AsyncIterator
-from dataclasses import dataclass
 from typing import Any
 
 import httpx
 
 from ..config import ProviderConfig
+from ..errors import UpstreamError
+from ..models import ChatResult, StreamEvent
 
 
-@dataclass
-class ChatResult:
-    content: str
-    prompt_tokens: int = 0
-    completion_tokens: int = 0
-    finish_reason: str = "stop"
-
-
-@dataclass
-class StreamEvent:
-    """A text delta, or (at the end) the usage of the whole response."""
-
-    delta: str = ""
-    prompt_tokens: int | None = None
-    completion_tokens: int | None = None
-    finish_reason: str | None = None
-
-
-class UpstreamError(Exception):
-    def __init__(self, status: int, detail: str):
-        super().__init__(detail)
-        self.status = status
-        self.detail = detail
-
-
-def text_of(content: Any) -> str:
-    """Return the text of an OpenAI message content (string or parts list)."""
-    if isinstance(content, str):
-        return content
-    if isinstance(content, list):
-        return "".join(
-            p.get("text", "")
-            for p in content
-            if isinstance(p, dict) and p.get("type") == "text"
-        )
-    return ""
-
-
-class Provider:
-    def __init__(self, name: str, cfg: ProviderConfig, client: httpx.AsyncClient):
+class Provider(ABC):
+    def __init__(
+        self, name: str, config: ProviderConfig, client: httpx.AsyncClient
+    ) -> None:
         self.name = name
-        self.cfg = cfg
+        self.config = config
         self.client = client
 
-    async def chat(self, model: str, req: dict[str, Any]) -> ChatResult:
-        raise NotImplementedError
+    @property
+    def is_ollama(self) -> bool:
+        return self.config.kind == "ollama"
+
+    @abstractmethod
+    async def chat(self, model: str, request: dict[str, Any]) -> ChatResult:
+        """Return the complete answer for an OpenAI-format chat request."""
 
     async def stream(
-        self, model: str, req: dict[str, Any]
+        self, model: str, request: dict[str, Any]
     ) -> AsyncIterator[StreamEvent]:
-        # Default: one chunk from the non-streaming call.
-        result = await self.chat(model, req)
+        """Stream the answer. The default sends the complete answer as one delta."""
+        result = await self.chat(model, request)
         yield StreamEvent(delta=result.content)
         yield StreamEvent(
             prompt_tokens=result.prompt_tokens,
@@ -79,6 +50,6 @@ class Provider:
         return []
 
     @staticmethod
-    def raise_for(resp: httpx.Response) -> None:
-        if resp.status_code >= 400:
-            raise UpstreamError(resp.status_code, resp.text[:500])
+    def raise_for(response: httpx.Response) -> None:
+        if response.status_code >= 400:
+            raise UpstreamError(response.status_code, response.text[:500])

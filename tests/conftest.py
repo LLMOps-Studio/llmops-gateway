@@ -4,10 +4,11 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from llmops_gateway.app import create_app
+from llmops_gateway.app import GatewayApp
 from llmops_gateway.config import GatewayConfig
-from llmops_gateway.keys import ApiKey, KeyStore, hash_key
-from llmops_gateway.limits import MemoryLimits
+from llmops_gateway.keys import KeyStore
+from llmops_gateway.limits import MemoryRateLimiter
+from llmops_gateway.models import ApiKey
 
 RAW = {
     "ci": "llk_ci_test_key_0000000000000000",
@@ -19,17 +20,19 @@ RAW = {
 def keystore() -> KeyStore:
     return KeyStore(
         [
-            ApiKey(name="ci", hash=hash_key(RAW["ci"]), team="*", rpm=1000),
+            ApiKey(name="ci", hash=KeyStore.hash_key(RAW["ci"]), team="*", rpm=1000),
             ApiKey(
                 name="refund-bot",
-                hash=hash_key(RAW["bot"]),
+                hash=KeyStore.hash_key(RAW["bot"]),
                 team="support",
                 agent="refund-bot",
                 models=["qwen2.5:*", "mock"],
                 rpm=3,
                 daily_tokens=50,
             ),
-            ApiKey(name="admin", hash=hash_key(RAW["admin"]), admin=True, rpm=1000),
+            ApiKey(
+                name="admin", hash=KeyStore.hash_key(RAW["admin"]), admin=True, rpm=1000
+            ),
         ]
     )
 
@@ -164,12 +167,12 @@ def upstreams():
 @pytest.fixture
 def make_client(upstreams):
     def _make(**cfg_over) -> TestClient:
-        app = create_app(
-            cfg=base_config(**cfg_over),
+        app = GatewayApp(
+            config=base_config(**cfg_over),
             keys=keystore(),
-            limits=MemoryLimits(),
+            limiter=MemoryRateLimiter(),
             transport=httpx.MockTransport(upstreams),
-        )
+        ).build()
         return TestClient(app)
 
     return _make

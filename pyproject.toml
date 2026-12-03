@@ -18,7 +18,7 @@ dependencies = [
 dev = ["pytest>=8", "pytest-asyncio>=0.23", "ruff", "black"]
 
 [project.scripts]
-llmops-gateway = "llmops_gateway.cli:main"
+llmops-gateway = "llmops_gateway.cli:GatewayCLI.main"
 
 [build-system]
 requires = ["hatchling"]

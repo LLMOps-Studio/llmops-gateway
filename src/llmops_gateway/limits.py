@@ -1,10 +1,10 @@
 """Per-key limits: sliding-window requests per minute and a daily token budget.
 
-Two backends with one interface:
+Two implementations with one interface:
 
-- ``ValkeyLimits`` (``VALKEY_URL`` set): shared by all gateway replicas.
-  Valkey speaks the Redis protocol, so the ``redis`` client is used.
-- ``MemoryLimits``: one process only; for tests and local development.
+- ``ValkeyRateLimiter`` (``VALKEY_URL`` set): shared by all gateway
+  replicas. Valkey speaks the Redis protocol, so the ``redis`` client is used.
+- ``MemoryRateLimiter``: one process only; for tests and local development.
 """
 
 from __future__ import annotations
@@ -12,27 +12,39 @@ from __future__ import annotations
 import asyncio
 import time
 import uuid
+from abc import ABC, abstractmethod
 from collections import defaultdict, deque
 from datetime import UTC, datetime
-from typing import Protocol
-
-WINDOW_S = 60.0
 
 
-def _day() -> str:
-    return datetime.now(UTC).strftime("%Y%m%d")
+class RateLimiter(ABC):
+    WINDOW_S = 60.0
 
+    @staticmethod
+    def create(valkey_url: str | None) -> RateLimiter:
+        """Valkey when a URL is given, else in-memory."""
+        if valkey_url:
+            return ValkeyRateLimiter(valkey_url)
+        return MemoryRateLimiter()
 
-class Limits(Protocol):
+    @staticmethod
+    def today() -> str:
+        return datetime.now(UTC).strftime("%Y%m%d")
+
+    @abstractmethod
     async def hit(self, key: str, rpm: int) -> bool:
         """Record one request. Return False if the key is over its rpm."""
 
-    async def tokens_used(self, key: str) -> int: ...
+    @abstractmethod
+    async def tokens_used(self, key: str) -> int:
+        """Tokens that the key used today (UTC)."""
 
-    async def add_tokens(self, key: str, n: int) -> None: ...
+    @abstractmethod
+    async def add_tokens(self, key: str, count: int) -> None:
+        """Add the tokens of one finished request to today's total."""
 
 
-class MemoryLimits:
+class MemoryRateLimiter(RateLimiter):
     def __init__(self) -> None:
         self._hits: dict[str, deque[float]] = defaultdict(deque)
         self._tokens: dict[tuple[str, str], int] = defaultdict(int)
@@ -41,66 +53,74 @@ class MemoryLimits:
     async def hit(self, key: str, rpm: int) -> bool:
         now = time.monotonic()
         async with self._lock:
-            q = self._hits[key]
-            while q and now - q[0] >= WINDOW_S:
-                q.popleft()
-            if len(q) >= rpm:
+            window = self._hits[key]
+            while window and now - window[0] >= self.WINDOW_S:
+                window.popleft()
+            if len(window) >= rpm:
                 return False
-            q.append(now)
+            window.append(now)
             return True
 
     async def tokens_used(self, key: str) -> int:
-        return self._tokens[(key, _day())]
+        return self._tokens[(key, self.today())]
 
-    async def add_tokens(self, key: str, n: int) -> None:
-        if n > 0:
-            self._tokens[(key, _day())] += n
+    async def add_tokens(self, key: str, count: int) -> None:
+        if count > 0:
+            self._tokens[(key, self.today())] += count
 
 
-class ValkeyLimits:
+class ValkeyRateLimiter(RateLimiter):
+    TOKEN_TTL_S = 2 * 86400
+
     def __init__(self, url: str) -> None:
         import redis.asyncio as redis  # Valkey is Redis-protocol compatible
 
-        self._r = redis.from_url(url, decode_responses=True)
+        self._client = redis.from_url(url, decode_responses=True)
 
     async def hit(self, key: str, rpm: int) -> bool:
         now = time.time()
-        zkey = f"rl:{key}"
+        window_key = f"rl:{key}"
         member = f"{now}:{uuid.uuid4().hex[:8]}"
-        async with self._r.pipeline(transaction=True) as p:
-            p.zremrangebyscore(zkey, 0, now - WINDOW_S)
-            p.zcard(zkey)
-            p.zadd(zkey, {member: now})
-            p.expire(zkey, int(WINDOW_S) + 5)
-            _, count, _, _ = await p.execute()
+        async with self._client.pipeline(transaction=True) as pipe:
+            pipe.zremrangebyscore(window_key, 0, now - self.WINDOW_S)
+            pipe.zcard(window_key)
+            pipe.zadd(window_key, {member: now})
+            pipe.expire(window_key, int(self.WINDOW_S) + 5)
+            _, count, _, _ = await pipe.execute()
         if count >= rpm:
-            # Do not count a rejected request against the window.
-            await self._r.zrem(zkey, member)
+            # A rejected request does not count against the window.
+            await self._client.zrem(window_key, member)
             return False
         return True
 
     async def tokens_used(self, key: str) -> int:
-        v = await self._r.get(f"tok:{key}:{_day()}")
-        return int(v or 0)
+        value = await self._client.get(self._token_key(key))
+        return int(value or 0)
 
-    async def add_tokens(self, key: str, n: int) -> None:
-        if n <= 0:
+    async def add_tokens(self, key: str, count: int) -> None:
+        if count <= 0:
             return
-        tkey = f"tok:{key}:{_day()}"
-        async with self._r.pipeline(transaction=True) as p:
-            p.incrby(tkey, n)
-            p.expire(tkey, 2 * 86400)
-            await p.execute()
+        token_key = self._token_key(key)
+        async with self._client.pipeline(transaction=True) as pipe:
+            pipe.incrby(token_key, count)
+            pipe.expire(token_key, self.TOKEN_TTL_S)
+            await pipe.execute()
+
+    def _token_key(self, key: str) -> str:
+        return f"tok:{key}:{self.today()}"
 
 
-def make_limits(valkey_url: str | None) -> Limits:
-    return ValkeyLimits(valkey_url) if valkey_url else MemoryLimits()
-
-
-def estimate_tokens(text: str) -> int:
+class TokenEstimator:
     """Approximate token count (about 4 characters per token).
 
     Used only for the input-size check before the upstream call. Budgets
     count the real usage that the upstream reports.
     """
-    return max(1, len(text) // 4) if text else 0
+
+    CHARS_PER_TOKEN = 4
+
+    @classmethod
+    def estimate(cls, text: str) -> int:
+        if not text:
+            return 0
+        return max(1, len(text) // cls.CHARS_PER_TOKEN)

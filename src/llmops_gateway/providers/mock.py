@@ -14,58 +14,75 @@ import random
 from collections.abc import AsyncIterator
 from typing import Any
 
-from ..limits import estimate_tokens
-from .base import ChatResult, Provider, StreamEvent, text_of
+import httpx
 
-_Z95 = 1.6448536269514722
+from ..config import ProviderConfig
+from ..limits import TokenEstimator
+from ..models import ChatMessages, ChatResult, StreamEvent
+from .base import Provider
 
 
 class MockProvider(Provider):
-    def __init__(self, *args: Any, **kwargs: Any) -> None:
-        super().__init__(*args, **kwargs)
+    Z_95 = 1.6448536269514722  # standard normal quantile of 0.95
+    MODEL_NAME = "mock"
+    ANSWER_PREFIX = "mock answer: "
+    # Share of the latency before the first streamed token.
+    FIRST_TOKEN_SHARE = 1 / 3
+
+    def __init__(
+        self,
+        name: str,
+        config: ProviderConfig,
+        client: httpx.AsyncClient | None = None,
+    ) -> None:
+        super().__init__(name, config, client)
         seed = os.getenv("MOCK_SEED")
-        self._rng = random.Random(int(seed)) if seed else random.Random()
+        self._random = random.Random(int(seed)) if seed else random.Random()
 
-    def sample_latency_s(self) -> float:
-        p50 = max(self.cfg.latency_ms.p50, 0.0)
-        p95 = max(self.cfg.latency_ms.p95, p50)
-        if p50 <= 0:
-            return 0.0
-        sigma = (math.log(p95) - math.log(p50)) / _Z95 if p95 > p50 else 0.0
-        return self._rng.lognormvariate(math.log(p50), sigma) / 1000.0
-
-    @staticmethod
-    def _answer(req: dict[str, Any]) -> tuple[str, str]:
-        prompt = "\n".join(text_of(m.get("content")) for m in req.get("messages", []))
-        users = [m for m in req.get("messages", []) if m.get("role") == "user"]
-        last = text_of(users[-1].get("content")) if users else ""
-        return prompt, f"mock answer: {last[:200]}"
-
-    async def chat(self, model: str, req: dict[str, Any]) -> ChatResult:
+    async def chat(self, model: str, request: dict[str, Any]) -> ChatResult:
         await asyncio.sleep(self.sample_latency_s())
-        prompt, answer = self._answer(req)
+        prompt, answer = self._answer(request)
         return ChatResult(
             content=answer,
-            prompt_tokens=estimate_tokens(prompt),
-            completion_tokens=estimate_tokens(answer),
+            prompt_tokens=TokenEstimator.estimate(prompt),
+            completion_tokens=TokenEstimator.estimate(answer),
         )
 
     async def stream(
-        self, model: str, req: dict[str, Any]
+        self, model: str, request: dict[str, Any]
     ) -> AsyncIterator[StreamEvent]:
         total = self.sample_latency_s()
-        prompt, answer = self._answer(req)
+        prompt, answer = self._answer(request)
         words = answer.split(" ")
-        # About a third of the time before the first token, the rest spread out.
-        await asyncio.sleep(total / 3)
-        for i, word in enumerate(words):
-            yield StreamEvent(delta=word if i == 0 else " " + word)
-            await asyncio.sleep((2 * total / 3) / max(len(words), 1))
+        await asyncio.sleep(total * self.FIRST_TOKEN_SHARE)
+        word_delay = total * (1 - self.FIRST_TOKEN_SHARE) / max(len(words), 1)
+        for index, word in enumerate(words):
+            yield StreamEvent(delta=word if index == 0 else " " + word)
+            await asyncio.sleep(word_delay)
         yield StreamEvent(
-            prompt_tokens=estimate_tokens(prompt),
-            completion_tokens=estimate_tokens(answer),
+            prompt_tokens=TokenEstimator.estimate(prompt),
+            completion_tokens=TokenEstimator.estimate(answer),
             finish_reason="stop",
         )
 
     async def list_models(self) -> list[str]:
-        return ["mock"]
+        return [self.MODEL_NAME]
+
+    def sample_latency_s(self) -> float:
+        p50 = max(self.config.latency_ms.p50, 0.0)
+        p95 = max(self.config.latency_ms.p95, p50)
+        if p50 <= 0:
+            return 0.0
+        sigma = (math.log(p95) - math.log(p50)) / self.Z_95 if p95 > p50 else 0.0
+        return self._random.lognormvariate(math.log(p50), sigma) / 1000.0
+
+    def _answer(self, request: dict[str, Any]) -> tuple[str, str]:
+        messages = request.get("messages", [])
+        prompt = ChatMessages.join_text(messages)
+        user_messages = [m for m in messages if m.get("role") == "user"]
+        last = (
+            ChatMessages.text_of(user_messages[-1].get("content"))
+            if user_messages
+            else ""
+        )
+        return prompt, f"{self.ANSWER_PREFIX}{last[:200]}"

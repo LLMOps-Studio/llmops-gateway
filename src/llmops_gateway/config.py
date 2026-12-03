@@ -1,13 +1,13 @@
 """Gateway configuration: providers, model aliases, egress and limits.
 
-The configuration comes from one YAML file (``GATEWAY_CONFIG``). A few
-values can be overridden with environment variables so that the same file
+The configuration comes from one YAML file (``GATEWAY_CONFIG``). Some
+values can be overridden with environment variables, so that the same file
 works in development, CI and production:
 
 - ``EGRESS_MODE`` overrides ``egress.mode``.
 - ``EGRESS_ALLOWLIST`` (comma-separated hosts) overrides ``egress.allowlist``.
 - ``GATEWAY_KEYS_FILE`` overrides ``keys_file``.
-- ``VALKEY_URL`` selects the Valkey backend for limits (else in-memory).
+- ``GATEWAY_REQUIRE_AUTH`` overrides ``require_auth``.
 - ``<PROVIDER>_BASE_URL`` (upper-case provider name) overrides a provider URL.
 """
 
@@ -15,12 +15,15 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
-from typing import Literal
+from typing import ClassVar, Literal
 
 import yaml
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, ValidationInfo, field_validator
+
+from .models import ModelRoute
 
 ProviderKind = Literal["ollama", "openai_compat", "anthropic", "mock"]
+EgressMode = Literal["local-only", "allowlist"]
 
 
 class LatencySpec(BaseModel):
@@ -51,7 +54,7 @@ class ModelAlias(BaseModel):
 
 
 class EgressConfig(BaseModel):
-    mode: Literal["local-only", "allowlist"] = "local-only"
+    mode: EgressMode = "local-only"
     allowlist: list[str] = []
 
 
@@ -63,6 +66,9 @@ class LimitsConfig(BaseModel):
 
 
 class GatewayConfig(BaseModel):
+    DEFAULT_PATH: ClassVar[str] = "config/gateway.yaml"
+    LATEST_SUFFIX: ClassVar[str] = ":latest"
+
     providers: dict[str, ProviderConfig]
     models: dict[str, ModelAlias] = {}
     # Provider for model names that have no alias (e.g. any local Ollama model).
@@ -76,49 +82,59 @@ class GatewayConfig(BaseModel):
 
     @field_validator("default_provider")
     @classmethod
-    def _known_default(cls, v: str, info) -> str:
-        providers = info.data.get("providers", {})
-        if v and v not in providers:
-            raise ValueError(f"default_provider '{v}' is not in providers")
-        return v
+    def _default_provider_is_known(cls, value: str, info: ValidationInfo) -> str:
+        if value and value not in info.data.get("providers", {}):
+            raise ValueError(f"default_provider '{value}' is not in providers")
+        return value
 
-    def resolve(self, model: str) -> tuple[str, ProviderConfig, str]:
-        """Return (provider name, provider config, upstream model) for a model."""
-        alias = self.models.get(model)
-        if alias is None and model.endswith(":latest"):
-            # Ollama clients add ":latest" to names without a tag.
-            alias = self.models.get(model.removesuffix(":latest"))
-        if alias is not None:
-            name = alias.provider
-            upstream = alias.model or model.removesuffix(":latest")
+    @classmethod
+    def load(cls, path: str | Path | None = None) -> GatewayConfig:
+        """Read the YAML file, then apply the environment overrides."""
+        path = path or os.getenv("GATEWAY_CONFIG", cls.DEFAULT_PATH)
+        data = yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {}
+        config = cls.model_validate(data)
+        config.apply_env()
+        return config
+
+    def apply_env(self) -> None:
+        if mode := os.getenv("EGRESS_MODE"):
+            self.egress = EgressConfig(mode=mode, allowlist=self.egress.allowlist)
+        if allowlist := os.getenv("EGRESS_ALLOWLIST"):
+            hosts = [host.strip() for host in allowlist.split(",") if host.strip()]
+            self.egress = EgressConfig(mode=self.egress.mode, allowlist=hosts)
+        if keys_file := os.getenv("GATEWAY_KEYS_FILE"):
+            self.keys_file = keys_file
+        if (require_auth := os.getenv("GATEWAY_REQUIRE_AUTH")) is not None:
+            self.require_auth = require_auth.strip().lower() not in ("0", "false", "no")
+        for name, provider in self.providers.items():
+            variable = f"{name.upper().replace('-', '_')}_BASE_URL"
+            if base_url := os.getenv(variable):
+                provider.base_url = base_url
+
+    def alias_name(self, model: str) -> str:
+        """Return the alias for ``model``. Ollama clients add ':latest'."""
+        if model in self.models:
+            return model
+        short = model.removesuffix(self.LATEST_SUFFIX)
+        return short if short in self.models else model
+
+    def resolve(self, model: str) -> ModelRoute:
+        """Return the route of a model. Raise KeyError for an unknown model."""
+        alias = self.alias_name(model)
+        spec = self.models.get(alias)
+        if spec is not None:
+            provider_name = spec.provider
+            upstream_model = spec.model or alias
         elif self.default_provider:
-            name = self.default_provider
-            upstream = model
+            provider_name = self.default_provider
+            upstream_model = model
         else:
             raise KeyError(model)
-        if name not in self.providers:
+        if provider_name not in self.providers:
             raise KeyError(model)
-        return name, self.providers[name], upstream
-
-
-def _apply_env(cfg: GatewayConfig) -> GatewayConfig:
-    if mode := os.getenv("EGRESS_MODE"):
-        cfg.egress.mode = mode  # type: ignore[assignment]
-        cfg.egress = EgressConfig.model_validate(cfg.egress.model_dump())
-    if allow := os.getenv("EGRESS_ALLOWLIST"):
-        cfg.egress.allowlist = [h.strip() for h in allow.split(",") if h.strip()]
-    if keys := os.getenv("GATEWAY_KEYS_FILE"):
-        cfg.keys_file = keys
-    if (req := os.getenv("GATEWAY_REQUIRE_AUTH")) is not None:
-        cfg.require_auth = req.strip().lower() not in ("0", "false", "no")
-    for name, provider in cfg.providers.items():
-        env = f"{name.upper().replace('-', '_')}_BASE_URL"
-        if url := os.getenv(env):
-            provider.base_url = url
-    return cfg
-
-
-def load_config(path: str | Path | None = None) -> GatewayConfig:
-    path = path or os.getenv("GATEWAY_CONFIG", "config/gateway.yaml")
-    data = yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {}
-    return _apply_env(GatewayConfig.model_validate(data))
+        return ModelRoute(
+            alias=alias,
+            provider_name=provider_name,
+            provider=self.providers[provider_name],
+            upstream_model=upstream_model,
+        )
