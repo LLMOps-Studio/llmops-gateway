@@ -1,0 +1,3 @@
+# Create entries with: llmops-gateway keygen --name <name> --team <team> ...
+# Only hashes are stored here. Never commit config/keys.yaml.
+keys: []
