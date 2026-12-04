@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any
 from pydantic import BaseModel
 
 if TYPE_CHECKING:
+    from .concurrency import SlotLease
     from .config import ProviderConfig
     from .providers.base import Provider
 
@@ -98,6 +99,8 @@ class RequestContext:
     status: str = "ok"
     first_token_seen: bool = False
     finished: bool = False
+    # The concurrency slot of the provider, when it has a limit.
+    slot: SlotLease | None = None
 
     @property
     def total_tokens(self) -> int:
@@ -119,7 +122,9 @@ class RequestContext:
         if not self.upstream_started_at:
             return None
         upstream_ended_at = self.upstream_ended_at or ended_at
-        before = self.upstream_started_at - self.started_at
+        # Waiting for a provider slot is queueing, not gateway work.
+        waited = self.slot.waited_s if self.slot else 0.0
+        before = self.upstream_started_at - self.started_at - waited
         after = max(0.0, ended_at - upstream_ended_at)
         return before + after
 
