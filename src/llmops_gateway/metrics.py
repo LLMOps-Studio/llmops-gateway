@@ -10,6 +10,7 @@ from prometheus_client import (
     CONTENT_TYPE_LATEST,
     CollectorRegistry,
     Counter,
+    Gauge,
     Histogram,
     generate_latest,
 )
@@ -59,6 +60,27 @@ class GatewayMetrics:
             ["key", "reason"],
             registry=self.registry,
         )
+
+        self.in_flight = Gauge(
+            "gateway_provider_in_flight",
+            "Requests that hold a concurrency slot of the provider (this replica)",
+            ["provider"],
+            registry=self.registry,
+        )
+        self.queue_wait_seconds = Histogram(
+            "gateway_queue_wait_seconds",
+            "Time a request waited for a concurrency slot of the provider",
+            ["provider"],
+            buckets=self.LATENCY_BUCKETS,
+            registry=self.registry,
+        )
+
+    def record_slot_taken(self, provider: str, waited_s: float) -> None:
+        self.in_flight.labels(provider).inc()
+        self.queue_wait_seconds.labels(provider).observe(waited_s)
+
+    def record_slot_released(self, provider: str) -> None:
+        self.in_flight.labels(provider).dec()
 
     def record_rejection(self, key_label: str, reason: str) -> None:
         self.rejected_total.labels(key_label, reason).inc()

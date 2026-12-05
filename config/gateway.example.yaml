@@ -14,6 +14,10 @@ providers:
     kind: ollama
     base_url: http://ollama:11434
     local: true
+    # In-flight requests over all gateway replicas. More requests wait up
+    # to queue_timeout_s for a slot, then get 429 with Retry-After.
+    max_concurrency: 2
+    queue_timeout_s: 30
   mock:
     kind: mock
     local: true

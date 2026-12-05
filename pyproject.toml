@@ -15,7 +15,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8", "pytest-asyncio>=0.23", "ruff", "black"]
+dev = ["pytest>=8", "pytest-asyncio>=0.23", "ruff", "black", "fakeredis[lua]>=2.23"]
 
 [project.scripts]
 llmops-gateway = "llmops_gateway.cli:GatewayCLI.main"

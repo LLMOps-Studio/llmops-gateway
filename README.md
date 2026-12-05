@@ -27,6 +27,7 @@
 | Providers | `ollama`, `openai_compat` (vLLM, Groq, OpenRouter, OpenAI), `anthropic`, `mock`. |
 | API keys | SHA-256 hashes only. Each key has a team, an optional agent and a model allowlist. |
 | Limits | Sliding-window requests per minute, daily token budget, input size limit, `max_tokens` cap. |
+| Provider concurrency | A maximum number of in-flight requests for each provider, shared by all replicas. More requests wait in a queue for a set time. |
 | Egress control | `local-only` blocks every provider outside the deployment with HTTP 403. |
 | Metrics | Request time, time to first token, tokens and gateway overhead, labelled by `team/agent`. |
 | Mock provider | Log-normal latency with a set p50 and p95. CI and load tests need no GPU and no paid API. |
@@ -109,6 +110,7 @@ Error responses use one format:
 | `input_too_large` | 413 | The input is larger than `limits.max_input_tokens`. |
 | `rate_limited` | 429 | The key sent more requests than its rpm. The response has `Retry-After`. |
 | `token_budget_exceeded` | 429 | The key used all of its daily token budget. |
+| `provider_busy` | 429 | The provider had `max_concurrency` requests in flight for all of `queue_timeout_s`. The response has `Retry-After`. |
 | `upstream_error` | 502 | The provider gave an error or is not available. |
 
 ## Configuration
@@ -128,13 +130,32 @@ The gateway reads one YAML file. Refer to [`config/gateway.example.yaml`](config
 
 Model names without an alias go to `default_provider`. Thus any local Ollama model is available without configuration.
 
+### Provider concurrency
+
+Studio workers scale out. A limit in each worker does not protect a provider, because each worker counts only its own calls. All LLM calls go through the gateway, thus the gateway holds the limit:
+
+```yaml
+providers:
+  ollama:
+    kind: ollama
+    base_url: http://ollama:11434
+    local: true
+    max_concurrency: 2    # in-flight requests over all replicas
+    queue_timeout_s: 30   # wait time for a free slot, then 429
+```
+
+- With `VALKEY_URL`, all replicas share one count. One Lua script removes ended slots, counts and takes a slot. Thus two replicas cannot both take the last slot.
+- A slot has an end time (`timeout_s` + 60 s). If a replica stops, its slots become free at that time.
+- The gateway releases the slot when the response ends. This also applies to streams and errors.
+- Without `max_concurrency`, the provider has no limit.
+
 ## Security model
 
 | Layer | Control |
 |---|---|
 | Authentication | API keys with high entropy. The gateway keeps only the SHA-256 hash and compares in constant time. |
 | Authorization | Model allowlist for each key (glob patterns). Admin flag for model downloads. |
-| Abuse limits | Requests per minute, daily tokens, input size, output `max_tokens` cap. |
+| Abuse limits | Requests per minute, daily tokens, input size, output `max_tokens` cap, provider concurrency. |
 | Data egress | `local-only` mode blocks remote providers before the gateway opens a connection. |
 | Privacy | Metrics and logs record the key label, model and token counts. They do not record prompts or answers. |
 
@@ -147,6 +168,8 @@ Model names without an alias go to `default_provider`. Thus any local Ollama mod
 | `gateway_overhead_seconds` | histogram | provider |
 | `llm_tokens_total` | counter | model, key, direction |
 | `gateway_rejected_total` | counter | key, reason |
+| `gateway_provider_in_flight` | gauge | provider |
+| `gateway_queue_wait_seconds` | histogram | provider |
 
 Example p95 query for one agent:
 

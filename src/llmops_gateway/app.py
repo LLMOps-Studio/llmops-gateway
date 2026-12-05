@@ -16,6 +16,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
 from . import __version__
+from .concurrency import ProviderSlots
 from .config import GatewayConfig
 from .errors import GatewayError
 from .keys import KeyStore
@@ -34,6 +35,7 @@ class GatewayApp:
         keys: KeyStore | None = None,
         limiter: RateLimiter | None = None,
         transport: httpx.AsyncBaseTransport | None = None,
+        slots: ProviderSlots | None = None,
     ) -> None:
         config = config or GatewayConfig.load()
         self.service = GatewayService(
@@ -42,6 +44,7 @@ class GatewayApp:
             limiter=limiter or RateLimiter.create(os.getenv("VALKEY_URL")),
             metrics=GatewayMetrics(),
             transport=transport,
+            slots=slots or ProviderSlots.create(os.getenv("VALKEY_URL")),
         )
 
     @classmethod

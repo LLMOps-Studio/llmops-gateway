@@ -5,13 +5,15 @@ whether a request may run, calls the provider, and records metrics, token
 usage and one log line for each request.
 
 Admission checks, in this order: API key, model name, model allowlist of the
-key, egress policy, input size, rate limit, daily token budget.
+key, egress policy, input size, rate limit, daily token budget, and last a
+concurrency slot of the provider (it may wait for one).
 """
 
 from __future__ import annotations
 
 import json
 import logging
+import math
 import time
 from collections.abc import AsyncIterator
 from typing import Any, NoReturn
@@ -19,6 +21,7 @@ from typing import Any, NoReturn
 import httpx
 from fastapi import Request
 
+from .concurrency import MemorySlots, ProviderSlots, SlotLease
 from .config import GatewayConfig
 from .egress import EgressPolicy
 from .errors import GatewayError, UpstreamError
@@ -42,10 +45,12 @@ class GatewayService:
         limiter: RateLimiter,
         metrics: GatewayMetrics,
         transport: httpx.AsyncBaseTransport | None = None,
+        slots: ProviderSlots | None = None,
     ) -> None:
         self.config = config
         self.keys = keys
         self.limiter = limiter
+        self.slots = slots or MemorySlots()
         self.metrics = metrics
         self.egress = EgressPolicy(config.egress)
         self.providers: dict[str, Provider] = {}
@@ -159,7 +164,7 @@ class GatewayService:
         self._check_input_size(key, input_text)
         await self._check_rate(key)
         await self._check_budget(key)
-        return RequestContext(
+        context = RequestContext(
             key=key,
             alias=route.alias,
             provider=self.providers[route.provider_name],
@@ -167,6 +172,33 @@ class GatewayService:
             max_tokens=self._cap_output(max_tokens),
             started_at=started_at,
         )
+        context.slot = await self._take_slot(key, route.provider_name)
+        return context
+
+    async def _take_slot(self, key: ApiKey, provider_name: str) -> SlotLease | None:
+        provider = self.config.providers[provider_name]
+        if provider.max_concurrency is None:
+            return None
+        lease = await self.slots.acquire(
+            provider_name,
+            provider.max_concurrency,
+            provider.queue_timeout_s,
+            provider.lease_s,
+        )
+        if lease is None:
+            self.reject(
+                key,
+                429,
+                "provider_busy",
+                f"Provider '{provider_name}' has {provider.max_concurrency} "
+                f"requests in flight; no slot was free in "
+                f"{provider.queue_timeout_s:g} s.",
+                headers={
+                    "Retry-After": str(max(1, math.ceil(provider.queue_timeout_s)))
+                },
+            )
+        self.metrics.record_slot_taken(provider_name, lease.waited_s)
+        return lease
 
     def _check_input_size(self, key: ApiKey, input_text: str) -> None:
         limit = self.config.limits.max_input_tokens
@@ -263,6 +295,11 @@ class GatewayService:
             return
         context.finished = True
         ended_at = time.perf_counter()
+        # The slot goes back first, so an accounting error cannot keep it.
+        if context.slot is not None:
+            await self.slots.release(context.slot)
+            self.metrics.record_slot_released(context.slot.provider)
+            context.slot = None
         self.metrics.record_completion(context, ended_at)
         await self.limiter.add_tokens(context.key.name, context.total_tokens)
         logger.info(json.dumps(context.log_record(ended_at)))

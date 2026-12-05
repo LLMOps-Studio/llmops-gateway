@@ -41,6 +41,16 @@ class ProviderConfig(BaseModel):
     local: bool = False
     timeout_s: float = 300.0
     latency_ms: LatencySpec = Field(default_factory=LatencySpec)
+    # In-flight requests to this provider over all gateway replicas.
+    # None: no limit. A local Ollama on one GPU serves about 2 well.
+    max_concurrency: int | None = Field(default=None, ge=1)
+    # How long a request waits for a free slot before it gets 429.
+    queue_timeout_s: float = Field(default=30.0, ge=0)
+
+    @property
+    def lease_s(self) -> float:
+        """Upper bound of one request's slot; ends slots of dead replicas."""
+        return self.timeout_s + 60.0
 
     @property
     def api_key(self) -> str:
