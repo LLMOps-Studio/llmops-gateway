@@ -149,6 +149,25 @@ providers:
 - The gateway releases the slot when the response ends. This also applies to streams and errors.
 - Without `max_concurrency`, the provider has no limit.
 
+### Provider rate limits
+
+Free API tiers (for example Groq) limit requests per minute. An evaluation sends many requests, so a 429 from the provider is normal. Set `max_retries` to wait and send again:
+
+```yaml
+providers:
+  groq:
+    kind: openai_compat
+    base_url: https://api.groq.com/openai/v1
+    api_key_env: GROQ_API_KEY
+    max_concurrency: 2     # fewer requests at a time, fewer 429s
+    max_retries: 5         # retries after a 429 of the provider
+    max_retry_wait_s: 30   # a longer Retry-After stops the retries
+```
+
+- The gateway waits the `Retry-After` value of the provider. Without the header, it waits 1 s, 2 s, 4 s and so on.
+- If the provider asks for a longer wait than `max_retry_wait_s`, the caller gets the 429 at once.
+- The default is `max_retries: 0`: the 429 goes to the caller.
+
 ## Security model
 
 | Layer | Control |
