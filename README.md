@@ -149,6 +149,31 @@ providers:
 - The gateway releases the slot when the response ends. This also applies to streams and errors.
 - Without `max_concurrency`, the provider has no limit.
 
+### Provider rate limits
+
+Free API tiers (for example Groq) limit requests per minute. An evaluation sends many requests in a short time. Set `rpm` to the limit of the provider: the gateway then spaces the requests, so the provider does not refuse them. Hosted providers also answer 500, 502, 503 or 504 for a short time when they are busy. Set `max_retries` to wait and send again after a 429 or 5xx:
+
+```yaml
+providers:
+  groq:
+    kind: openai_compat
+    base_url: https://api.groq.com/openai/v1
+    api_key_env: GROQ_API_KEY
+    rpm: 30                # request starts per minute over all replicas
+    queue_timeout_s: 120   # wait time for a start time, then 429
+    max_concurrency: 2     # in-flight requests over all replicas
+    max_retries: 5         # retries after a 429 or 5xx of the provider
+    max_retry_wait_s: 30   # a longer Retry-After stops the retries
+```
+
+- With `rpm`, each request takes the next free start time, `60 / rpm` seconds after the previous one. With `VALKEY_URL`, all replicas share one schedule.
+
+- The gateway waits the `Retry-After` value of the provider. Without the header, it waits 1 s, 2 s, 4 s and so on.
+- If the provider asks for a longer wait than `max_retry_wait_s`, the caller gets the error at once.
+- The default is `max_retries: 0`: the error goes to the caller.
+
+A complete (not streamed) answer has the header `X-Upstream-Seconds`: the time with the provider. It does not include the wait for a start time, a concurrency slot or a retry. An evaluation reads latency from this header, so the load of the gateway does not change the latency of the model.
+
 ## Security model
 
 | Layer | Control |

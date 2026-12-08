@@ -132,8 +132,15 @@ class OllamaFormat:
             for name in cls.FORWARDED_OPTIONS
             if options.get(name) is not None
         }
-        if body.get("format") == "json":
+        response_format = body.get("format")
+        if response_format == "json":
             mapped["response_format"] = {"type": "json_object"}
+        elif isinstance(response_format, dict):
+            # Ollama structured output: the format is a JSON Schema.
+            mapped["response_format"] = {
+                "type": "json_schema",
+                "json_schema": {"name": "response", "schema": response_format},
+            }
         return mapped
 
     @staticmethod

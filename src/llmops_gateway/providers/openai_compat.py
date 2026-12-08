@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import json
 from collections.abc import AsyncIterator
+from functools import partial
 from typing import Any
 
 from ..models import ChatResult, StreamEvent
 from .base import Provider
+from .retry import RateLimitRetry
 
 
 class OpenAICompatProvider(Provider):
@@ -29,10 +31,13 @@ class OpenAICompatProvider(Provider):
     SSE_DONE = "[DONE]"
 
     async def chat(self, model: str, request: dict[str, Any]) -> ChatResult:
-        response = await self.client.post(
-            f"{self.config.base_url}/chat/completions",
-            json=self._body(model, request, stream=False),
-            headers=self._headers(),
+        response = await RateLimitRetry(self.config).send(
+            partial(
+                self.client.post,
+                f"{self.config.base_url}/chat/completions",
+                json=self._body(model, request, stream=False),
+                headers=self._headers(),
+            )
         )
         self.raise_for(response)
         data = response.json()
@@ -49,12 +54,16 @@ class OpenAICompatProvider(Provider):
         self, model: str, request: dict[str, Any]
     ) -> AsyncIterator[StreamEvent]:
         finish_reason: str | None = None
-        async with self.client.stream(
+        upstream = self.client.build_request(
             "POST",
             f"{self.config.base_url}/chat/completions",
             json=self._body(model, request, stream=True),
             headers=self._headers(),
-        ) as response:
+        )
+        response = await RateLimitRetry(self.config).send(
+            partial(self.client.send, upstream, stream=True)
+        )
+        try:
             if response.status_code >= 400:
                 await response.aread()
                 self.raise_for(response)
@@ -76,6 +85,8 @@ class OpenAICompatProvider(Provider):
                         completion_tokens=usage.get("completion_tokens", 0) or 0,
                         finish_reason=finish_reason or "stop",
                     )
+        finally:
+            await response.aclose()
 
     async def list_models(self) -> list[str]:
         response = await self.client.get(
