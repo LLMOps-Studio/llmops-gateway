@@ -1,8 +1,10 @@
-"""Waits and sends again when a provider answers 429 (rate limited).
+"""Waits and sends again when a provider answers 429 or a short 5xx.
 
 Free API tiers (Groq, OpenRouter) limit requests per minute. An evaluation
 sends many requests in a short time, so a 429 is normal and not an error of
 the request. The provider tells how long to wait in the Retry-After header.
+Hosted providers also answer 500/502/503/504 for a short time when they are
+busy; one failed call must not fail a whole evaluation run.
 """
 
 from __future__ import annotations
@@ -16,14 +18,14 @@ from ..config import ProviderConfig
 
 
 class RateLimitRetry:
-    """Sends a request again after a 429, at most ``max_retries`` times.
+    """Sends a request again after a 429 or 5xx, at most ``max_retries`` times.
 
     The wait is the provider's Retry-After value, or an exponential backoff
     when the header is missing. A wait longer than ``max_retry_wait_s``
-    stops the retries: the caller gets the 429.
+    stops the retries: the caller gets the last error response.
     """
 
-    STATUS = 429
+    STATUSES = frozenset({429, 500, 502, 503, 504})
     HEADER = "retry-after"
     FIRST_BACKOFF_S = 1.0
 
@@ -39,10 +41,10 @@ class RateLimitRetry:
     async def send(
         self, request: Callable[[], Awaitable[httpx.Response]]
     ) -> httpx.Response:
-        """Return the first response that is not a 429, or the last 429."""
+        """Return the first response that is not a retry status, or the last one."""
         response = await request()
         for attempt in range(self.max_retries):
-            if response.status_code != self.STATUS:
+            if response.status_code not in self.STATUSES:
                 return response
             wait_s = self.wait_s(response, attempt)
             if wait_s > self.max_wait_s:

@@ -46,8 +46,8 @@ class ProviderConfig(BaseModel):
     max_concurrency: int | None = Field(default=None, ge=1)
     # How long a request waits for a free slot before it gets 429.
     queue_timeout_s: float = Field(default=30.0, ge=0)
-    # Retries after a 429 of the provider (free API tiers limit requests
-    # per minute). 0: the 429 goes to the caller at once.
+    # Retries after a 429 or 5xx of the provider (free API tiers limit
+    # requests per minute). 0: the error goes to the caller at once.
     max_retries: int = Field(default=0, ge=0)
     # A Retry-After longer than this stops the retries.
     max_retry_wait_s: float = Field(default=30.0, ge=0)

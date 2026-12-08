@@ -104,3 +104,51 @@ class TestRateLimitRetry:
 
         assert result.content == "yes"
         assert upstream.calls == 2
+
+
+class TestTransientServerErrors:
+    def test_retries_a_503_then_succeeds(self):
+        sleep = FakeSleep()
+        upstream = ServerErrorUpstream(failures=1, status=503)
+        config = ProviderConfig(
+            kind="openai_compat", base_url="http://upstream/v1", max_retries=2
+        )
+        client = httpx.AsyncClient(transport=httpx.MockTransport(upstream))
+        request = client.build_request("POST", "http://upstream/v1/chat/completions")
+
+        response = asyncio.run(
+            RateLimitRetry(config, sleep=sleep).send(partial(client.send, request))
+        )
+
+        assert response.status_code == 200
+        assert sleep.waits == [1.0]
+
+    def test_does_not_retry_a_400(self):
+        upstream = ServerErrorUpstream(failures=1, status=400)
+        config = ProviderConfig(
+            kind="openai_compat", base_url="http://upstream/v1", max_retries=2
+        )
+        client = httpx.AsyncClient(transport=httpx.MockTransport(upstream))
+        request = client.build_request("POST", "http://upstream/v1/chat/completions")
+
+        retry = RateLimitRetry(config, sleep=FakeSleep())
+
+        response = asyncio.run(retry.send(partial(client.send, request)))
+
+        assert response.status_code == 400
+        assert upstream.calls == 1
+
+
+class ServerErrorUpstream:
+    """Answers ``status`` for the first ``failures`` calls, then 200."""
+
+    def __init__(self, failures: int, status: int) -> None:
+        self.failures = failures
+        self.status = status
+        self.calls = 0
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        self.calls += 1
+        if self.calls <= self.failures:
+            return httpx.Response(self.status, text="busy")
+        return httpx.Response(200, json=RateLimitedUpstream.ANSWER)
