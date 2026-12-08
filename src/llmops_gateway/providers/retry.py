@@ -11,10 +11,39 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Awaitable, Callable
+from contextvars import ContextVar
+from typing import ClassVar
 
 import httpx
 
 from ..config import ProviderConfig
+
+
+class RetryWaits:
+    """Seconds that the retries of the current request slept.
+
+    The wait is not time with the model, so the gateway takes it out of the
+    upstream time that it reports (X-Upstream-Seconds).
+    """
+
+    _current: ClassVar[ContextVar[RetryWaits | None]] = ContextVar(
+        "retry_waits", default=None
+    )
+
+    def __init__(self) -> None:
+        self.seconds = 0.0
+
+    @classmethod
+    def start(cls) -> RetryWaits:
+        """A new count for the request that runs in this context."""
+        waits = cls()
+        cls._current.set(waits)
+        return waits
+
+    @classmethod
+    def add(cls, seconds: float) -> None:
+        if (waits := cls._current.get()) is not None:
+            waits.seconds += seconds
 
 
 class RateLimitRetry:
@@ -51,6 +80,7 @@ class RateLimitRetry:
                 return response
             await response.aclose()
             await self._sleep(wait_s)
+            RetryWaits.add(wait_s)
             response = await request()
         return response
 

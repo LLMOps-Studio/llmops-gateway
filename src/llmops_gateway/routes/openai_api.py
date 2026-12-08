@@ -6,7 +6,7 @@ from collections.abc import AsyncIterator
 from typing import Any
 
 from fastapi import APIRouter, Request
-from fastapi.responses import StreamingResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 
 from ..errors import GatewayError
 from ..formats import OpenAIFormat
@@ -38,7 +38,7 @@ class OpenAIRoutes:
 
     async def chat_completions(
         self, request: Request
-    ) -> dict[str, Any] | StreamingResponse:
+    ) -> JSONResponse | StreamingResponse:
         body = await request.json()
         messages = body.get("messages")
         if not isinstance(messages, list) or not messages:
@@ -54,7 +54,9 @@ class OpenAIRoutes:
 
         if not body.get("stream"):
             result = await self.service.chat(context, upstream_body)
-            return response.completion(result, context)
+            return JSONResponse(
+                response.completion(result, context), headers=context.timing_headers()
+            )
 
         include_usage = bool((body.get("stream_options") or {}).get("include_usage"))
         events = self._events(context, upstream_body, response, include_usage)

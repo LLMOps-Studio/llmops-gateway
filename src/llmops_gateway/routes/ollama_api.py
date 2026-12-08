@@ -15,7 +15,7 @@ from typing import Any
 
 import httpx
 from fastapi import APIRouter, Request, Response
-from fastapi.responses import StreamingResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 
 from ..errors import GatewayError
 from ..formats import OllamaFormat
@@ -168,7 +168,7 @@ class OllamaRoutes:
         else:
             self._record_usage(context, response.content)
         await self.service.finish(context)
-        return self._raw_response(response)
+        return self._raw_response(response, context.timing_headers())
 
     async def _forward_stream(
         self,
@@ -216,11 +216,14 @@ class OllamaRoutes:
             context.record_usage(*usage)
 
     @classmethod
-    def _raw_response(cls, response: httpx.Response) -> Response:
+    def _raw_response(
+        cls, response: httpx.Response, headers: dict[str, str] | None = None
+    ) -> Response:
         return Response(
             content=response.content,
             status_code=response.status_code,
             media_type=response.headers.get("content-type", cls.JSON),
+            headers=headers,
         )
 
     # ------------------------------------------------------------- translation
@@ -235,8 +238,14 @@ class OllamaRoutes:
         """Serve an Ollama-format request from a non-Ollama provider."""
         if not stream:
             result = await self.service.chat(context, body)
-            return response.message(
-                result.content, done=True, reason=result.finish_reason, context=context
+            return JSONResponse(
+                response.message(
+                    result.content,
+                    done=True,
+                    reason=result.finish_reason,
+                    context=context,
+                ),
+                headers=context.timing_headers(),
             )
         lines = self._translate_stream(context, body, response)
         return StreamingResponse(lines, media_type=self.NDJSON)

@@ -29,7 +29,9 @@ from .keys import KeyStore
 from .limits import RateLimiter, TokenEstimator
 from .metrics import GatewayMetrics
 from .models import ApiKey, ChatResult, RequestContext, StreamEvent
+from .pacing import MemoryPacer, ProviderPacer
 from .providers import OllamaProvider, Provider, ProviderFactory
+from .providers.retry import RetryWaits
 
 logger = logging.getLogger(__name__)
 
@@ -46,11 +48,13 @@ class GatewayService:
         metrics: GatewayMetrics,
         transport: httpx.AsyncBaseTransport | None = None,
         slots: ProviderSlots | None = None,
+        pacer: ProviderPacer | None = None,
     ) -> None:
         self.config = config
         self.keys = keys
         self.limiter = limiter
         self.slots = slots or MemorySlots()
+        self.pacer = pacer or MemoryPacer()
         self.metrics = metrics
         self.egress = EgressPolicy(config.egress)
         self.providers: dict[str, Provider] = {}
@@ -172,8 +176,31 @@ class GatewayService:
             max_tokens=self._cap_output(max_tokens),
             started_at=started_at,
         )
+        context.paced_s = await self._wait_turn(key, route.provider_name)
         context.slot = await self._take_slot(key, route.provider_name)
         return context
+
+    async def _wait_turn(self, key: ApiKey, provider_name: str) -> float:
+        """Wait for the provider's next start time when it has an rpm limit."""
+        provider = self.config.providers[provider_name]
+        if provider.rpm is None:
+            return 0.0
+        waited = await self.pacer.wait_turn(
+            provider_name, provider.rpm, provider.queue_timeout_s
+        )
+        if waited is None:
+            self.reject(
+                key,
+                429,
+                "provider_rate_limit",
+                f"Provider '{provider_name}' takes {provider.rpm} requests per "
+                f"minute; no start time was free in "
+                f"{provider.queue_timeout_s:g} s.",
+                headers={
+                    "Retry-After": str(max(1, math.ceil(provider.queue_timeout_s)))
+                },
+            )
+        return waited
 
     async def _take_slot(self, key: ApiKey, provider_name: str) -> SlotLease | None:
         provider = self.config.providers[provider_name]
@@ -239,10 +266,13 @@ class GatewayService:
     async def chat(self, context: RequestContext, body: dict[str, Any]) -> ChatResult:
         """Call the provider for a complete answer, then do the accounting."""
         context.mark_upstream_start()
+        waits = RetryWaits.start()
         try:
             result = await context.provider.chat(context.upstream_model, body)
         except self.UPSTREAM_ERRORS as exc:
             raise await self.fail(context, exc) from exc
+        finally:
+            context.retry_wait_s = waits.seconds
         context.mark_upstream_end()
         context.record_usage(result.prompt_tokens, result.completion_tokens)
         await self.finish(context)

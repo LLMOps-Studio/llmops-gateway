@@ -5,7 +5,7 @@ from __future__ import annotations
 import fnmatch
 import time
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, ClassVar
 
 from pydantic import BaseModel
 
@@ -101,6 +101,12 @@ class RequestContext:
     finished: bool = False
     # The concurrency slot of the provider, when it has a limit.
     slot: SlotLease | None = None
+    # Seconds waited for the provider's next start time (rpm pacing).
+    paced_s: float = 0.0
+    # Seconds that retries after a 429 or 5xx slept inside the upstream call.
+    retry_wait_s: float = 0.0
+
+    UPSTREAM_SECONDS_HEADER: ClassVar[str] = "X-Upstream-Seconds"
 
     @property
     def total_tokens(self) -> int:
@@ -117,13 +123,30 @@ class RequestContext:
         self.prompt_tokens = prompt_tokens
         self.completion_tokens = completion_tokens
 
+    def upstream_seconds(self) -> float | None:
+        """Time with the provider, without retry waits.
+
+        Pacing, slot and retry waits are queueing: they depend on the load
+        of the gateway, not on the model. An evaluation measures the model.
+        """
+        if not (self.upstream_started_at and self.upstream_ended_at):
+            return None
+        elapsed = self.upstream_ended_at - self.upstream_started_at
+        return max(0.0, elapsed - self.retry_wait_s)
+
+    def timing_headers(self) -> dict[str, str]:
+        seconds = self.upstream_seconds()
+        if seconds is None:
+            return {}
+        return {self.UPSTREAM_SECONDS_HEADER: f"{seconds:.4f}"}
+
     def overhead_seconds(self, ended_at: float) -> float | None:
         """Time spent in the gateway outside the upstream call."""
         if not self.upstream_started_at:
             return None
         upstream_ended_at = self.upstream_ended_at or ended_at
-        # Waiting for a provider slot is queueing, not gateway work.
-        waited = self.slot.waited_s if self.slot else 0.0
+        # Waiting for a provider slot or start time is queueing, not gateway work.
+        waited = (self.slot.waited_s if self.slot else 0.0) + self.paced_s
         before = self.upstream_started_at - self.started_at - waited
         after = max(0.0, ended_at - upstream_ended_at)
         return before + after
