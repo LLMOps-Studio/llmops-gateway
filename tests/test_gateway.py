@@ -279,6 +279,14 @@ def test_api_tags_filters_by_key_and_adds_aliases(make_client):
     assert names == {"qwen2.5:7b", "mock"}
 
 
+def test_api_tags_alias_names_its_upstream_model_and_provider(make_client):
+    with make_client(egress={"mode": "local-only"}) as c:
+        models = c.get("/api/tags", headers=auth("bot")).json()["models"]
+    alias = next(m for m in models if m["name"] == "mock")
+    assert alias["model"] == "mock"
+    assert alias["details"] == {"provider": "mock"}
+
+
 def test_api_pull_needs_admin(make_client):
     with make_client() as c:
         r = c.post("/api/pull", json={"name": "phi3"}, headers=auth("ci"))

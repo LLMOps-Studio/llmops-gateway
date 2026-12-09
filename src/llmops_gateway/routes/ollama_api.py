@@ -63,7 +63,15 @@ class OllamaRoutes:
             if alias not in known and self.service.is_visible(
                 key, alias, spec.provider
             ):
-                models.append({"name": alias, "model": alias, "details": {}})
+                # "model" is the upstream name, so a client can see what an
+                # alias resolves to (and find its digest when it is Ollama's).
+                models.append(
+                    {
+                        "name": alias,
+                        "model": spec.model or alias,
+                        "details": {"provider": spec.provider},
+                    }
+                )
         return {"models": models}
 
     async def chat(self, request: Request) -> Response | dict[str, Any]:
