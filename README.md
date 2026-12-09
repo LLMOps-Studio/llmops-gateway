@@ -86,12 +86,14 @@ docker run -p 8080:8080 -v $PWD/config/keys.yaml:/etc/llmops-gateway/keys.yaml:r
 | GET | `/health` | Gives status, egress mode and the number of loaded keys. No key is necessary. |
 | GET | `/metrics` | Gives Prometheus metrics. |
 | GET | `/v1/models` | Lists the models that the key can use. |
-| POST | `/v1/chat/completions` | OpenAI chat format. `stream: true` gives server-sent events. |
-| GET | `/api/tags` | Ollama model list, filtered by the key. Aliases are added. |
+| POST | `/v1/chat/completions` | OpenAI chat format. `stream: true` gives server-sent events. With `stream_options.include_usage`, the last chunk has the tokens and `x_llmops: {upstream_s, first_token_s}`: the time with the provider and the time to the first token, without the waits for pacing, a slot or retries. |
+| GET | `/api/tags` | Ollama model list with digests, filtered by the key. Aliases are added with their upstream model (`model`) and provider (`details.provider`). |
 | POST | `/api/chat`, `/api/generate` | Ollama format. Ollama models pass through. Other providers are translated. |
 | POST | `/api/embed`, `/api/embeddings` | Ollama embeddings. |
 | POST | `/api/show` | Ollama model details. |
 | POST | `/api/pull` | Downloads a model. Only admin keys can do this. |
+| GET | `/admin/providers` | Admin keys only. Each provider with its host, whether its API key is set (never the key) and whether egress allows it; the egress mode and allowlist. |
+| PUT | `/admin/egress` | Admin keys only. Replaces the allowlist of remote hosts now. With `GATEWAY_STATE_FILE`, the change stays after a restart and overrides the allowlist of the configuration. The egress mode does not change. |
 
 Send the key as `Authorization: Bearer <key>` or as `X-API-Key: <key>`.
 

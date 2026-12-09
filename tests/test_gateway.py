@@ -205,6 +205,8 @@ def test_v1_stream_ollama(make_client):
     )
     assert text == "Hello"
     assert chunks[-1]["usage"]["total_tokens"] == 9
+    timing = chunks[-1]["x_llmops"]
+    assert 0 <= timing["first_token_s"] <= timing["upstream_s"]
 
 
 def test_v1_stream_openai_compat(make_client):

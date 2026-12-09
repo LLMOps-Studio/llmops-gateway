@@ -14,24 +14,35 @@ from __future__ import annotations
 import json
 import logging
 import math
+import os
 import time
 from collections.abc import AsyncIterator
 from typing import Any, NoReturn
+from urllib.parse import urlparse
 
 import httpx
 from fastapi import Request
 
 from .concurrency import MemorySlots, ProviderSlots, SlotLease
-from .config import GatewayConfig
+from .config import EgressConfig, GatewayConfig
 from .egress import EgressPolicy
 from .errors import GatewayError, UpstreamError
 from .keys import KeyStore
 from .limits import RateLimiter, TokenEstimator
 from .metrics import GatewayMetrics
-from .models import ApiKey, ChatResult, RequestContext, StreamEvent
+from .models import (
+    ApiKey,
+    ChatResult,
+    GatewayState,
+    ProviderReport,
+    ProviderStatus,
+    RequestContext,
+    StreamEvent,
+)
 from .pacing import MemoryPacer, ProviderPacer
 from .providers import OllamaProvider, Provider, ProviderFactory
 from .providers.retry import RetryWaits
+from .state import StateFile
 
 logger = logging.getLogger(__name__)
 
@@ -56,6 +67,12 @@ class GatewayService:
         self.slots = slots or MemorySlots()
         self.pacer = pacer or MemoryPacer()
         self.metrics = metrics
+        self.state = StateFile(config.state_file)
+        saved = self.state.load()
+        if saved.allowlist is not None:
+            config.egress = EgressConfig(
+                mode=config.egress.mode, allowlist=saved.allowlist
+            )
         self.egress = EgressPolicy(config.egress)
         self.providers: dict[str, Provider] = {}
         self._transport = transport
@@ -104,6 +121,37 @@ class GatewayService:
     ) -> NoReturn:
         self.metrics.record_rejection(key.label, code)
         raise GatewayError(status, code, message, headers)
+
+    def provider_report(self) -> ProviderReport:
+        """Each provider with its key status and whether egress allows it."""
+        statuses = []
+        for name, provider in sorted(self.config.providers.items()):
+            statuses.append(
+                ProviderStatus(
+                    name=name,
+                    kind=provider.kind,
+                    local=provider.local,
+                    host=urlparse(provider.base_url).hostname or "",
+                    key_env=provider.api_key_env,
+                    key_set=bool(
+                        provider.api_key_env and os.getenv(provider.api_key_env)
+                    ),
+                    allowed=self.egress.allows(provider),
+                )
+            )
+        return ProviderReport(
+            egress_mode=self.egress.mode,
+            allowlist=list(self.config.egress.allowlist),
+            providers=statuses,
+        )
+
+    def set_allowlist(self, hosts: list[str]) -> ProviderReport:
+        """Changes the egress allowlist now and keeps it in the state file."""
+        clean = sorted({host.strip().lower() for host in hosts if host.strip()})
+        self.config.egress = EgressConfig(mode=self.config.egress.mode, allowlist=clean)
+        self.egress = EgressPolicy(self.config.egress)
+        self.state.save(GatewayState(allowlist=clean))
+        return self.provider_report()
 
     def require_admin(self, key: ApiKey) -> None:
         if not key.admin:
@@ -306,6 +354,13 @@ class GatewayService:
         if context.first_token_seen:
             return
         context.first_token_seen = True
+        if context.upstream_started_at:
+            context.first_token_seconds = max(
+                0.0,
+                time.perf_counter()
+                - context.upstream_started_at
+                - context.retry_wait_s,
+            )
         self.metrics.record_first_token(
             context, time.perf_counter() - context.started_at
         )

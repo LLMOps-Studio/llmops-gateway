@@ -54,11 +54,18 @@ class OpenAIFormat:
         )
 
     def usage_chunk(self, context: RequestContext) -> str:
+        """The last chunk: tokens, and the time with the provider. Both times
+        leave out the waits for pacing, a slot and retries, so a client can
+        measure the model and not the queue."""
         return self._event(
             {
                 **self._header("chat.completion.chunk"),
                 "choices": [],
                 "usage": self.usage(context),
+                "x_llmops": {
+                    "upstream_s": context.upstream_seconds(),
+                    "first_token_s": context.first_token_seconds,
+                },
             }
         )
 
