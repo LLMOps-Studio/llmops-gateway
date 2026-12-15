@@ -22,6 +22,7 @@ from .errors import GatewayError
 from .keys import KeyStore
 from .limits import RateLimiter
 from .metrics import GatewayMetrics
+from .pacing import ProviderPacer
 from .routes import OllamaRoutes, OpenAIRoutes, SystemRoutes
 from .service import GatewayService
 
@@ -36,6 +37,7 @@ class GatewayApp:
         limiter: RateLimiter | None = None,
         transport: httpx.AsyncBaseTransport | None = None,
         slots: ProviderSlots | None = None,
+        pacer: ProviderPacer | None = None,
     ) -> None:
         config = config or GatewayConfig.load()
         self.service = GatewayService(
@@ -45,6 +47,7 @@ class GatewayApp:
             metrics=GatewayMetrics(),
             transport=transport,
             slots=slots or ProviderSlots.create(os.getenv("VALKEY_URL")),
+            pacer=pacer or ProviderPacer.create(os.getenv("VALKEY_URL")),
         )
 
     @classmethod
