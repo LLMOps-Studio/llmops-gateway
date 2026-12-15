@@ -319,9 +319,11 @@ class GatewayService:
             "Upstream error from provider %r (model %r): %s",
             context.provider.name,
             context.upstream_model,
-            f"{exc.status}: {exc.detail[:200]}"
-            if isinstance(exc, UpstreamError)
-            else type(exc).__name__,
+            (
+                f"{exc.status}: {exc.detail[:200]}"
+                if isinstance(exc, UpstreamError)
+                else type(exc).__name__
+            ),
         )
         if isinstance(exc, UpstreamError):
             return GatewayError(502, "upstream_error", f"{exc.status}: {exc.detail}")
