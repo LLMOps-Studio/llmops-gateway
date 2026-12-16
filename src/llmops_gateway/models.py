@@ -7,7 +7,7 @@ import time
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, ClassVar
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 if TYPE_CHECKING:
     from .concurrency import SlotLease
@@ -98,6 +98,8 @@ class RequestContext:
     completion_tokens: int = 0
     status: str = "ok"
     first_token_seen: bool = False
+    # Seconds from the upstream start to the first token of a stream.
+    first_token_seconds: float | None = None
     finished: bool = False
     # The concurrency slot of the provider, when it has a limit.
     slot: SlotLease | None = None
@@ -194,3 +196,33 @@ class ChatMessages:
             }
             for message in messages
         ]
+
+
+class GatewayState(BaseModel):
+    """Admin changes that outlive a restart. None: not changed."""
+
+    allowlist: list[str] | None = None
+
+
+class ProviderStatus(BaseModel):
+    """A provider for the admin view. The value of a key is never shown."""
+
+    name: str
+    kind: str
+    local: bool
+    host: str
+    key_env: str
+    key_set: bool
+    allowed: bool
+
+
+class ProviderReport(BaseModel):
+    egress_mode: str
+    allowlist: list[str]
+    providers: list[ProviderStatus]
+
+
+class EgressChange(BaseModel):
+    """The hosts of remote providers that the gateway may reach."""
+
+    allowlist: list[str] = Field(max_length=50)

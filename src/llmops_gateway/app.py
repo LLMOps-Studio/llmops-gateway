@@ -23,7 +23,7 @@ from .keys import KeyStore
 from .limits import RateLimiter
 from .metrics import GatewayMetrics
 from .pacing import ProviderPacer
-from .routes import OllamaRoutes, OpenAIRoutes, SystemRoutes
+from .routes import AdminRoutes, OllamaRoutes, OpenAIRoutes, SystemRoutes
 from .service import GatewayService
 
 
@@ -62,6 +62,7 @@ class GatewayApp:
             SystemRoutes(self.service),
             OpenAIRoutes(self.service),
             OllamaRoutes(self.service),
+            AdminRoutes(self.service),
         ):
             app.include_router(routes.router)
         return app

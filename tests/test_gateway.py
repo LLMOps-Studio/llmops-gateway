@@ -205,6 +205,8 @@ def test_v1_stream_ollama(make_client):
     )
     assert text == "Hello"
     assert chunks[-1]["usage"]["total_tokens"] == 9
+    timing = chunks[-1]["x_llmops"]
+    assert 0 <= timing["first_token_s"] <= timing["upstream_s"]
 
 
 def test_v1_stream_openai_compat(make_client):
@@ -277,6 +279,14 @@ def test_api_tags_filters_by_key_and_adds_aliases(make_client):
             m["name"] for m in c.get("/api/tags", headers=auth("bot")).json()["models"]
         }
     assert names == {"qwen2.5:7b", "mock"}
+
+
+def test_api_tags_alias_names_its_upstream_model_and_provider(make_client):
+    with make_client(egress={"mode": "local-only"}) as c:
+        models = c.get("/api/tags", headers=auth("bot")).json()["models"]
+    alias = next(m for m in models if m["name"] == "mock")
+    assert alias["model"] == "mock"
+    assert alias["details"] == {"provider": "mock"}
 
 
 def test_api_pull_needs_admin(make_client):

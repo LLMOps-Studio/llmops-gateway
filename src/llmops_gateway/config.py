@@ -7,6 +7,9 @@ works in development, CI and production:
 - ``EGRESS_MODE`` overrides ``egress.mode``.
 - ``EGRESS_ALLOWLIST`` (comma-separated hosts) overrides ``egress.allowlist``.
 - ``GATEWAY_KEYS_FILE`` overrides ``keys_file``.
+- ``GATEWAY_STATE_FILE`` overrides ``state_file``; its egress allowlist, set
+  through ``PUT /admin/egress``, overrides the allowlist of the file and of
+  ``EGRESS_ALLOWLIST``.
 - ``GATEWAY_REQUIRE_AUTH`` overrides ``require_auth``.
 - ``<PROVIDER>_BASE_URL`` (upper-case provider name) overrides a provider URL.
 """
@@ -95,6 +98,9 @@ class GatewayConfig(BaseModel):
     egress: EgressConfig = Field(default_factory=EgressConfig)
     limits: LimitsConfig = Field(default_factory=LimitsConfig)
     keys_file: str = ""
+    # A writable JSON file for changes made through the admin API (the
+    # egress allowlist). Empty: changes last until the gateway restarts.
+    state_file: str = ""
     # When False, requests without a key are accepted as an anonymous key.
     # Only for local development; the platform stack sets it to True.
     require_auth: bool = True
@@ -123,6 +129,8 @@ class GatewayConfig(BaseModel):
             self.egress = EgressConfig(mode=self.egress.mode, allowlist=hosts)
         if keys_file := os.getenv("GATEWAY_KEYS_FILE"):
             self.keys_file = keys_file
+        if state_file := os.getenv("GATEWAY_STATE_FILE"):
+            self.state_file = state_file
         if (require_auth := os.getenv("GATEWAY_REQUIRE_AUTH")) is not None:
             self.require_auth = require_auth.strip().lower() not in ("0", "false", "no")
         for name, provider in self.providers.items():
