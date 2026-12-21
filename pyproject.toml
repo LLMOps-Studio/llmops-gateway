@@ -3,7 +3,7 @@ name = "evenbeam-gateway"
 version = "0.1.0"
 description = "Evenbeam Gateway: OpenAI- and Ollama-compatible LLM gateway with API keys, limits, egress control and metrics"
 requires-python = ">=3.11"
-license = { text = "MIT" }
+license = "Apache-2.0"
 dependencies = [
   "fastapi>=0.110",
   "uvicorn[standard]>=0.29",

@@ -231,4 +231,4 @@ The tests use a fake upstream transport. They need no network, no GPU and no Val
 
 ## License
 
-MIT. Refer to [LICENSE](LICENSE).
+Evenbeam is licensed under the Apache License 2.0. Versions released before 2026-12-21 were published under the MIT License. See [LICENSE](LICENSE) and [NOTICE](NOTICE).
