@@ -4,11 +4,11 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from llmops_gateway.app import GatewayApp
-from llmops_gateway.config import GatewayConfig
-from llmops_gateway.keys import KeyStore
-from llmops_gateway.limits import MemoryRateLimiter
-from llmops_gateway.models import ApiKey
+from evenbeam_gateway.app import GatewayApp
+from evenbeam_gateway.config import GatewayConfig
+from evenbeam_gateway.keys import KeyStore
+from evenbeam_gateway.limits import MemoryRateLimiter
+from evenbeam_gateway.models import ApiKey
 
 RAW = {
     "ci": "llk_ci_test_key_0000000000000000",

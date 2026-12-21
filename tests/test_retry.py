@@ -3,9 +3,9 @@ from functools import partial
 
 import httpx
 
-from llmops_gateway.config import ProviderConfig
-from llmops_gateway.providers.openai_compat import OpenAICompatProvider
-from llmops_gateway.providers.retry import RateLimitRetry
+from evenbeam_gateway.config import ProviderConfig
+from evenbeam_gateway.providers.openai_compat import OpenAICompatProvider
+from evenbeam_gateway.providers.retry import RateLimitRetry
 
 
 class FakeSleep:
@@ -93,7 +93,9 @@ class TestRateLimitRetry:
         assert sleep.waits == [1.0, 2.0]
 
     def test_provider_chat_retries(self, monkeypatch):
-        monkeypatch.setattr("llmops_gateway.providers.retry.asyncio.sleep", FakeSleep())
+        monkeypatch.setattr(
+            "evenbeam_gateway.providers.retry.asyncio.sleep", FakeSleep()
+        )
         upstream = RateLimitedUpstream(limited=1, retry_after="0")
         client = httpx.AsyncClient(transport=httpx.MockTransport(upstream))
         provider = OpenAICompatProvider("groq", self.config(max_retries=1), client)

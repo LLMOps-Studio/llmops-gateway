@@ -2,7 +2,7 @@
 
 ``GatewayApp`` connects the parts: the service (admission, upstream calls,
 accounting), the three route groups and one error format. Run it with
-``uvicorn --factory llmops_gateway.app:GatewayApp.create``.
+``uvicorn --factory evenbeam_gateway.app:GatewayApp.create``.
 """
 
 from __future__ import annotations
@@ -28,7 +28,7 @@ from .service import GatewayService
 
 
 class GatewayApp:
-    TITLE = "LLMOps Gateway"
+    TITLE = "Evenbeam Gateway"
 
     def __init__(
         self,

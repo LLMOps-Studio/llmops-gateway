@@ -6,9 +6,9 @@ import httpx
 import pytest
 from conftest import RAW, base_config, keystore
 
-from llmops_gateway.app import GatewayApp
-from llmops_gateway.concurrency import MemorySlots, ValkeySlots
-from llmops_gateway.limits import MemoryRateLimiter
+from evenbeam_gateway.app import GatewayApp
+from evenbeam_gateway.concurrency import MemorySlots, ValkeySlots
+from evenbeam_gateway.limits import MemoryRateLimiter
 
 LEASE_S = 60.0
 

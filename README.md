@@ -1,6 +1,15 @@
-# LLMOps Gateway
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/evenbeam/evenbeam/main/docs/brand/evenbeam-logo-dark.svg">
+    <img alt="Evenbeam" src="https://raw.githubusercontent.com/evenbeam/evenbeam/main/docs/brand/evenbeam-logo.svg" height="48">
+  </picture>
+</p>
 
-> Part of **[LLMOps Studio](https://github.com/LLMOps-Studio/llmops-platform)**: an on-prem station that measures LLM reliability with statistics and blocks bad releases in CI.
+# Evenbeam Gateway
+
+> Part of **[Evenbeam](https://github.com/evenbeam/evenbeam)**: open-source platform to build, evaluate and safely ship LLM agents.
+
+_Formerly LLMOps Studio._
 
 **One controlled entry point for every LLM call: API keys, limits, egress control and p50/p95 metrics per agent.**
 
@@ -9,7 +18,7 @@
 ## Contents
 
 - [Highlights](#highlights)
-- [Role in LLMOps Studio](#role-in-llmops-studio)
+- [Role in Evenbeam](#role-in-evenbeam)
 - [Quick start](#quick-start)
 - [API](#api)
 - [Configuration](#configuration)
@@ -32,11 +41,11 @@
 | Metrics | Request time, time to first token, tokens and gateway overhead, labelled by `team/agent`. |
 | Mock provider | Log-normal latency with a set p50 and p95. CI and load tests need no GPU and no paid API. |
 
-## Role in LLMOps Studio
+## Role in Evenbeam
 
 ```mermaid
 flowchart LR
-  labs[Labs and agents] -->|OLLAMA_HOST or /v1| gw[llmops-gateway]
+  labs[Labs and agents] -->|OLLAMA_HOST or /v1| gw[evenbeam-gateway]
   ci[CI gate runner] -->|/v1 + key| gw
   gw --> ollama[(Ollama, local)]
   gw --> mock[(Mock, local)]
@@ -57,13 +66,13 @@ Prerequisites: Docker, or Python 3.11+.
 2. Create an API key. The command prints the key once and prints a `keys.yaml` entry with the hash:
    ```bash
    pip install -e .
-   llmops-gateway keygen --name refund-bot --team support --agent refund-bot \
+   evenbeam-gateway keygen --name refund-bot --team support --agent refund-bot \
        --models 'qwen2.5:*' mock --rpm 120 --daily-tokens 200000
    ```
 3. Put the entry under `keys:` in `config/keys.yaml`.
 4. Start the gateway:
    ```bash
-   GATEWAY_CONFIG=config/gateway.yaml llmops-gateway serve --port 8080
+   GATEWAY_CONFIG=config/gateway.yaml evenbeam-gateway serve --port 8080
    ```
 5. Send a request:
    ```bash
@@ -75,8 +84,8 @@ Prerequisites: Docker, or Python 3.11+.
 With Docker:
 
 ```bash
-docker build -t llmops-gateway .
-docker run -p 8080:8080 -v $PWD/config/keys.yaml:/etc/llmops-gateway/keys.yaml:ro llmops-gateway
+docker build -t evenbeam-gateway .
+docker run -p 8080:8080 -v $PWD/config/keys.yaml:/etc/evenbeam-gateway/keys.yaml:ro evenbeam-gateway
 ```
 
 ## API
@@ -86,7 +95,7 @@ docker run -p 8080:8080 -v $PWD/config/keys.yaml:/etc/llmops-gateway/keys.yaml:r
 | GET | `/health` | Gives status, egress mode and the number of loaded keys. No key is necessary. |
 | GET | `/metrics` | Gives Prometheus metrics. |
 | GET | `/v1/models` | Lists the models that the key can use. |
-| POST | `/v1/chat/completions` | OpenAI chat format. `stream: true` gives server-sent events. With `stream_options.include_usage`, the last chunk has the tokens and `x_llmops: {upstream_s, first_token_s}`: the time with the provider and the time to the first token, without the waits for pacing, a slot or retries. |
+| POST | `/v1/chat/completions` | OpenAI chat format. `stream: true` gives server-sent events. With `stream_options.include_usage`, the last chunk has the tokens and `x_evenbeam: {upstream_s, first_token_s}`: the time with the provider and the time to the first token, without the waits for pacing, a slot or retries. |
 | GET | `/api/tags` | Ollama model list with digests, filtered by the key. Aliases are added with their upstream model (`model`) and provider (`details.provider`). |
 | POST | `/api/chat`, `/api/generate` | Ollama format. Ollama models pass through. Other providers are translated. |
 | POST | `/api/embed`, `/api/embeddings` | Ollama embeddings. |
@@ -222,4 +231,4 @@ The tests use a fake upstream transport. They need no network, no GPU and no Val
 
 ## License
 
-MIT. Refer to [LICENSE](LICENSE).
+Evenbeam is licensed under the Apache License 2.0. Versions released before 2026-12-21 were published under the MIT License. See [LICENSE](LICENSE) and [NOTICE](NOTICE).

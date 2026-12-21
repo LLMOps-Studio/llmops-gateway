@@ -1,4 +1,4 @@
-# LLMOps Gateway configuration. Copy to config/gateway.yaml and edit.
+# Evenbeam Gateway configuration. Copy to config/gateway.yaml and edit.
 # Environment overrides: EGRESS_MODE, EGRESS_ALLOWLIST, GATEWAY_KEYS_FILE,
 # GATEWAY_REQUIRE_AUTH, VALKEY_URL, <PROVIDER>_BASE_URL.
 

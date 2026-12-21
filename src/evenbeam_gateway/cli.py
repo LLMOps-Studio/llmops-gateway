@@ -1,8 +1,8 @@
 """Command line: create API keys and run the server.
 
-    llmops-gateway keygen --name refund-bot --team support --agent refund-bot \
+    evenbeam-gateway keygen --name refund-bot --team support --agent refund-bot \
         --models 'qwen2.5:*' --rpm 120 --daily-tokens 200000
-    llmops-gateway serve --port 8080
+    evenbeam-gateway serve --port 8080
 """
 
 from __future__ import annotations
@@ -17,7 +17,7 @@ from .keys import KeyStore
 
 
 class GatewayCLI:
-    APP_FACTORY = "llmops_gateway.app:GatewayApp.create"
+    APP_FACTORY = "evenbeam_gateway.app:GatewayApp.create"
     DEFAULT_HOST = "0.0.0.0"
     DEFAULT_PORT = 8080
 
@@ -65,7 +65,7 @@ class GatewayCLI:
         return 0
 
     def _build_parser(self) -> argparse.ArgumentParser:
-        parser = argparse.ArgumentParser(prog="llmops-gateway")
+        parser = argparse.ArgumentParser(prog="evenbeam-gateway")
         commands = parser.add_subparsers(dest="command", required=True)
 
         keygen = commands.add_parser(

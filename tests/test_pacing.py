@@ -6,11 +6,11 @@ import httpx
 from conftest import RAW, FakeUpstreams, base_config, keystore
 from fastapi.testclient import TestClient
 
-from llmops_gateway.app import GatewayApp
-from llmops_gateway.config import ProviderConfig
-from llmops_gateway.limits import MemoryRateLimiter
-from llmops_gateway.pacing import MemoryPacer, ProviderPacer, ValkeyPacer
-from llmops_gateway.providers.retry import RateLimitRetry, RetryWaits
+from evenbeam_gateway.app import GatewayApp
+from evenbeam_gateway.config import ProviderConfig
+from evenbeam_gateway.limits import MemoryRateLimiter
+from evenbeam_gateway.pacing import MemoryPacer, ProviderPacer, ValkeyPacer
+from evenbeam_gateway.providers.retry import RateLimitRetry, RetryWaits
 
 CHAT = {"messages": [{"role": "user", "content": "hi"}]}
 
