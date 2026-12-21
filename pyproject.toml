@@ -1,7 +1,7 @@
 [project]
-name = "llmops-gateway"
+name = "evenbeam-gateway"
 version = "0.1.0"
-description = "OpenAI- and Ollama-compatible LLM gateway with API keys, limits, egress control and metrics"
+description = "Evenbeam Gateway: OpenAI- and Ollama-compatible LLM gateway with API keys, limits, egress control and metrics"
 requires-python = ">=3.11"
 license = { text = "MIT" }
 dependencies = [
@@ -18,14 +18,14 @@ dependencies = [
 dev = ["pytest>=8", "pytest-asyncio>=0.23", "ruff", "black", "fakeredis[lua]>=2.23"]
 
 [project.scripts]
-llmops-gateway = "llmops_gateway.cli:GatewayCLI.main"
+evenbeam-gateway = "evenbeam_gateway.cli:GatewayCLI.main"
 
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/llmops_gateway"]
+packages = ["src/evenbeam_gateway"]
 
 [tool.ruff]
 line-length = 88

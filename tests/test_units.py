@@ -3,13 +3,13 @@ import statistics
 
 import pytest
 
-from llmops_gateway.cli import GatewayCLI
-from llmops_gateway.config import EgressConfig, GatewayConfig, ProviderConfig
-from llmops_gateway.egress import EgressPolicy
-from llmops_gateway.keys import KeyStore
-from llmops_gateway.limits import MemoryRateLimiter, TokenEstimator
-from llmops_gateway.models import ApiKey, ChatMessages
-from llmops_gateway.providers import MockProvider
+from evenbeam_gateway.cli import GatewayCLI
+from evenbeam_gateway.config import EgressConfig, GatewayConfig, ProviderConfig
+from evenbeam_gateway.egress import EgressPolicy
+from evenbeam_gateway.keys import KeyStore
+from evenbeam_gateway.limits import MemoryRateLimiter, TokenEstimator
+from evenbeam_gateway.models import ApiKey, ChatMessages
+from evenbeam_gateway.providers import MockProvider
 
 
 def test_key_hash_lookup_and_globs():

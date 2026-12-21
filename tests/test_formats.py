@@ -1,4 +1,4 @@
-from llmops_gateway.formats import OllamaFormat
+from evenbeam_gateway.formats import OllamaFormat
 
 
 class TestOptionsToOpenAI:

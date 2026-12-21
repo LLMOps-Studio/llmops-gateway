@@ -62,7 +62,7 @@ class OpenAIFormat:
                 **self._header("chat.completion.chunk"),
                 "choices": [],
                 "usage": self.usage(context),
-                "x_llmops": {
+                "x_evenbeam": {
                     "upstream_s": context.upstream_seconds(),
                     "first_token_s": context.first_token_seconds,
                 },

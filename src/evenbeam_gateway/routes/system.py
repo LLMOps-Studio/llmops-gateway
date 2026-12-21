@@ -19,7 +19,7 @@ class SystemRoutes:
     async def health(self) -> dict[str, Any]:
         return {
             "status": "healthy",
-            "service": "llmops-gateway",
+            "service": "evenbeam-gateway",
             "egress_mode": self.service.egress.mode,
             "providers": sorted(self.service.config.providers),
             "keys_loaded": len(self.service.keys),

@@ -31,4 +31,4 @@ jobs:
       - name: Unit tests
         run: pytest -q
       - name: Build image
-        run: docker build -t llmops-gateway:ci .
+        run: docker build -t evenbeam-gateway:ci .

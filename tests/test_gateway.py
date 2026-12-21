@@ -4,9 +4,9 @@ import httpx
 from conftest import auth, base_config
 from fastapi.testclient import TestClient
 
-from llmops_gateway.app import GatewayApp
-from llmops_gateway.keys import KeyStore
-from llmops_gateway.limits import MemoryRateLimiter
+from evenbeam_gateway.app import GatewayApp
+from evenbeam_gateway.keys import KeyStore
+from evenbeam_gateway.limits import MemoryRateLimiter
 
 CHAT = {"messages": [{"role": "user", "content": "hello"}]}
 
@@ -205,7 +205,7 @@ def test_v1_stream_ollama(make_client):
     )
     assert text == "Hello"
     assert chunks[-1]["usage"]["total_tokens"] == 9
-    timing = chunks[-1]["x_llmops"]
+    timing = chunks[-1]["x_evenbeam"]
     assert 0 <= timing["first_token_s"] <= timing["upstream_s"]
 
 
@@ -332,7 +332,7 @@ def test_warns_when_auth_on_and_no_keys(caplog, upstreams):
         limiter=MemoryRateLimiter(),
         transport=httpx.MockTransport(upstreams),
     ).build()
-    with caplog.at_level("WARNING", logger="llmops_gateway"), TestClient(app):
+    with caplog.at_level("WARNING", logger="evenbeam_gateway"), TestClient(app):
         pass
     assert "no API keys are loaded" in caplog.text
 
