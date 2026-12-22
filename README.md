@@ -13,7 +13,7 @@ _Formerly LLMOps Studio._
 
 **One controlled entry point for every LLM call: API keys, limits, egress control and p50/p95 metrics per agent.**
 
-> **Language note.** This README uses ASD-STE100 Simplified Technical English: short sentences, active voice, one meaning for each word.
+> This README uses ASD-STE100 Simplified Technical English.
 
 ## Contents
 
@@ -178,7 +178,6 @@ providers:
 ```
 
 - With `rpm`, each request takes the next free start time, `60 / rpm` seconds after the previous one. With `VALKEY_URL`, all replicas share one schedule.
-
 - The gateway waits the `Retry-After` value of the provider. Without the header, it waits 1 s, 2 s, 4 s and so on.
 - If the provider asks for a longer wait than `max_retry_wait_s`, the caller gets the error at once.
 - The default is `max_retries: 0`: the error goes to the caller.
