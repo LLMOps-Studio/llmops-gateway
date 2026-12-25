@@ -102,7 +102,12 @@ docker run -p 8080:8080 -v $PWD/config/keys.yaml:/etc/evenbeam-gateway/keys.yaml
 | POST | `/api/show` | Ollama model details. |
 | POST | `/api/pull` | Downloads a model. Only admin keys can do this. |
 | GET | `/admin/providers` | Admin keys only. Each provider with its host, whether its API key is set (never the key) and whether egress allows it; the egress mode and allowlist. |
-| PUT | `/admin/egress` | Admin keys only. Replaces the allowlist of remote hosts now. With `GATEWAY_STATE_FILE`, the change stays after a restart and overrides the allowlist of the configuration. The egress mode does not change. |
+| PUT | `/admin/egress` | Admin keys only. Changes the egress mode and the allowlist of remote hosts now. With `GATEWAY_STATE_FILE`, the change stays after a restart and goes before the configuration. `EGRESS_LOCKED=true` refuses a change of the mode. |
+| PUT, DELETE | `/admin/providers/{name}/key` | Admin keys only. Stores an API key encrypted, or removes it. No answer contains a key. |
+| PUT, DELETE | `/admin/providers/{name}` | Admin keys only. Adds or removes a provider with the API of OpenAI. |
+| GET | `/admin/providers/{name}/models` | Admin keys only. The models that the provider offers. |
+| PUT, DELETE | `/admin/models/{alias}` | Admin keys only. Adds or removes the alias of a provider model. |
+| GET, PUT | `/admin/ollama` | Admin keys only. The Ollama in use and the ones found on this computer; PUT changes the address. |
 
 Send the key as `Authorization: Bearer <key>` or as `X-API-Key: <key>`.
 
@@ -135,6 +140,9 @@ The gateway reads one YAML file. Refer to [`config/gateway.example.yaml`](config
 | `GATEWAY_REQUIRE_AUTH` | `false` accepts requests without a key. Use only for local development. |
 | `EGRESS_MODE` | `local-only` or `allowlist`. |
 | `EGRESS_ALLOWLIST` | Comma-separated remote hosts for `allowlist` mode. |
+| `EGRESS_LOCKED` | `true`: nobody changes the egress mode with the admin API. |
+| `GATEWAY_STATE_FILE` | Changes of the admin API. Without it, a change goes away at a restart. |
+| `GATEWAY_SECRET_FILE` | The key that encrypts the stored provider keys. Default: `secret.key` next to the state file. |
 | `VALKEY_URL` | Shared limits for all replicas. Without it, limits are in memory. |
 | `<PROVIDER>_BASE_URL` | Overrides the URL of a provider, for example `OLLAMA_BASE_URL`. |
 | `MOCK_SEED` | Makes the mock latency sequence repeatable. |

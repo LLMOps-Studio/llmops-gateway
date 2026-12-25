@@ -10,6 +10,9 @@ works in development, CI and production:
 - ``GATEWAY_STATE_FILE`` overrides ``state_file``; its egress allowlist, set
   through ``PUT /admin/egress``, overrides the allowlist of the file and of
   ``EGRESS_ALLOWLIST``.
+- ``GATEWAY_SECRET_FILE`` is the file with the secret that encrypts the provider
+  keys of the state file. Default: ``secret.key`` next to the state file.
+- ``EGRESS_LOCKED=1`` keeps the egress mode: an admin cannot change it.
 - ``GATEWAY_REQUIRE_AUTH`` overrides ``require_auth``.
 - ``<PROVIDER>_BASE_URL`` (upper-case provider name) overrides a provider URL.
 """
@@ -23,10 +26,9 @@ from typing import ClassVar, Literal
 import yaml
 from pydantic import BaseModel, Field, ValidationInfo, field_validator
 
-from .models import ModelRoute
+from .models import EgressMode, ModelRoute
 
 ProviderKind = Literal["ollama", "openai_compat", "anthropic", "mock"]
-EgressMode = Literal["local-only", "allowlist"]
 
 
 class LatencySpec(BaseModel):
@@ -59,6 +61,11 @@ class ProviderConfig(BaseModel):
     # A Retry-After longer than this stops the retries.
     max_retry_wait_s: float = Field(default=30.0, ge=0)
 
+    # A key that an admin entered in the app; it wins over api_key_env.
+    stored_key: str | None = Field(default=None, exclude=True, repr=False)
+    # True: an admin added the server in the app.
+    added: bool = False
+
     @property
     def lease_s(self) -> float:
         """Upper bound of one request's slot; ends slots of dead replicas."""
@@ -66,6 +73,8 @@ class ProviderConfig(BaseModel):
 
     @property
     def api_key(self) -> str:
+        if self.stored_key is not None:
+            return self.stored_key
         return os.getenv(self.api_key_env, "") if self.api_key_env else ""
 
 
@@ -98,9 +107,12 @@ class GatewayConfig(BaseModel):
     egress: EgressConfig = Field(default_factory=EgressConfig)
     limits: LimitsConfig = Field(default_factory=LimitsConfig)
     keys_file: str = ""
-    # A writable JSON file for changes made through the admin API (the
-    # egress allowlist). Empty: changes last until the gateway restarts.
+    # A writable JSON file for changes made through the admin API. Empty:
+    # changes last until the gateway restarts.
     state_file: str = ""
+    secret_file: str = ""
+    # True: an admin cannot change the egress mode in the app.
+    egress_locked: bool = False
     # When False, requests without a key are accepted as an anonymous key.
     # Only for local development; the platform stack sets it to True.
     require_auth: bool = True
@@ -131,12 +143,22 @@ class GatewayConfig(BaseModel):
             self.keys_file = keys_file
         if state_file := os.getenv("GATEWAY_STATE_FILE"):
             self.state_file = state_file
+        if secret_file := os.getenv("GATEWAY_SECRET_FILE"):
+            self.secret_file = secret_file
+        if (locked := os.getenv("EGRESS_LOCKED")) is not None:
+            self.egress_locked = locked.strip().lower() in ("1", "true", "yes")
         if (require_auth := os.getenv("GATEWAY_REQUIRE_AUTH")) is not None:
             self.require_auth = require_auth.strip().lower() not in ("0", "false", "no")
         for name, provider in self.providers.items():
             variable = f"{name.upper().replace('-', '_')}_BASE_URL"
             if base_url := os.getenv(variable):
                 provider.base_url = base_url
+
+    @property
+    def secret_path(self) -> str:
+        if self.secret_file or not self.state_file:
+            return self.secret_file
+        return str(Path(self.state_file).with_name("secret.key"))
 
     def alias_name(self, model: str) -> str:
         """Return the alias for ``model``. Ollama clients add ':latest'."""

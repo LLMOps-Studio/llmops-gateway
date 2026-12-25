@@ -5,14 +5,16 @@ from __future__ import annotations
 import fnmatch
 import time
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, ClassVar
+from typing import TYPE_CHECKING, Any, ClassVar, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, SecretStr, field_validator
 
 if TYPE_CHECKING:
     from .concurrency import SlotLease
     from .config import ProviderConfig
     from .providers.base import Provider
+
+EgressMode = Literal["local-only", "allowlist"]
 
 
 class ApiKey(BaseModel):
@@ -198,10 +200,29 @@ class ChatMessages:
         ]
 
 
+class AddedProvider(BaseModel):
+    """An OpenAI-compatible server that an admin added in the app."""
+
+    base_url: str
+
+
+class AddedModel(BaseModel):
+    """A model name that an admin added in the app."""
+
+    provider: str
+    model: str
+
+
 class GatewayState(BaseModel):
     """Admin changes that outlive a restart. None: not changed."""
 
     allowlist: list[str] | None = None
+    egress_mode: EgressMode | None = None
+    ollama_url: str | None = None
+    # Provider -> encrypted key.
+    keys: dict[str, str] = Field(default_factory=dict)
+    providers: dict[str, AddedProvider] = Field(default_factory=dict)
+    models: dict[str, AddedModel] = Field(default_factory=dict)
 
 
 class ProviderStatus(BaseModel):
@@ -213,16 +234,85 @@ class ProviderStatus(BaseModel):
     host: str
     key_env: str
     key_set: bool
+    # app: entered by an admin; env: from the environment; none: no key.
+    key_source: Literal["app", "env", "none"]
     allowed: bool
+    # True: an admin added the server; it can be removed.
+    added: bool = False
+
+
+class ModelStatus(BaseModel):
+    """A model name with a provider other than the default one."""
+
+    name: str
+    provider: str
+    model: str
+    added: bool
 
 
 class ProviderReport(BaseModel):
     egress_mode: str
+    egress_locked: bool = False
     allowlist: list[str]
     providers: list[ProviderStatus]
+    models: list[ModelStatus] = Field(default_factory=list)
 
 
 class EgressChange(BaseModel):
-    """The hosts of remote providers that the gateway may reach."""
+    """The egress mode and the hosts that the gateway may reach. A field
+    that is not in the request does not change."""
 
-    allowlist: list[str] = Field(max_length=50)
+    mode: EgressMode | None = None
+    allowlist: list[str] | None = Field(default=None, max_length=50)
+
+
+class ProviderKeyChange(BaseModel):
+    """A new key of a provider. The gateway stores it encrypted."""
+
+    key: SecretStr = Field(min_length=8, max_length=500)
+
+    @field_validator("key")
+    @classmethod
+    def _key_fits_a_header(cls, value: SecretStr) -> SecretStr:
+        text = value.get_secret_value().strip()
+        if not text or not all("!" <= char <= "~" for char in text):
+            raise ValueError("a key has no spaces and only ASCII characters")
+        return SecretStr(text)
+
+
+class ProviderAdd(BaseModel):
+    base_url: str = Field(min_length=8, max_length=300)
+
+
+class ModelAdd(BaseModel):
+    provider: str = Field(min_length=1, max_length=64)
+    model: str = Field(min_length=1, max_length=200)
+
+
+class OllamaChange(BaseModel):
+    """The address of Ollama. None: the first one of the installation."""
+
+    url: str | None = Field(default=None, max_length=300)
+
+
+class OllamaServer(BaseModel):
+    """An address with an answer from Ollama."""
+
+    url: str
+    models: list[str]
+    # True: the server runs on the computer of the gateway.
+    this_computer: bool
+
+
+class OllamaReport(BaseModel):
+    url: str
+    connected: bool
+    changed: bool
+    found: list[OllamaServer]
+
+
+class UpstreamModels(BaseModel):
+    """The models that a provider offers."""
+
+    provider: str
+    models: list[str]
