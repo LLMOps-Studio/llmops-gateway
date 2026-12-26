@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.1.0 (not released)
+## 1.1.0
 
 ### Added
 - Provider keys in the admin API. The gateway stores them encrypted (`GATEWAY_SECRET_FILE`, default `secret.key` next to `GATEWAY_STATE_FILE`) and never returns them.
