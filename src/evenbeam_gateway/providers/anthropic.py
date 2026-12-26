@@ -21,10 +21,7 @@ class AnthropicProvider(Provider):
         response = await self.client.post(
             f"{self.config.base_url}/v1/messages",
             json=self._body(model, request),
-            headers={
-                "x-api-key": self.config.api_key,
-                "anthropic-version": self.API_VERSION,
-            },
+            headers=self._headers(),
         )
         self.raise_for(response)
         data = response.json()
@@ -42,6 +39,19 @@ class AnthropicProvider(Provider):
                 data.get("stop_reason") or "", "stop"
             ),
         )
+
+    async def list_models(self) -> list[str]:
+        response = await self.client.get(
+            f"{self.config.base_url}/v1/models", headers=self._headers(), timeout=10
+        )
+        self.raise_for(response)
+        return [model["id"] for model in response.json().get("data", [])]
+
+    def _headers(self) -> dict[str, str]:
+        return {
+            "x-api-key": self.config.api_key,
+            "anthropic-version": self.API_VERSION,
+        }
 
     def _body(self, model: str, request: dict[str, Any]) -> dict[str, Any]:
         messages = ChatMessages.normalize(request.get("messages", []))

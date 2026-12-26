@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.1.0
+
+### Added
+- Provider keys in the admin API. The gateway stores them encrypted (`GATEWAY_SECRET_FILE`, default `secret.key` next to `GATEWAY_STATE_FILE`) and never returns them.
+- Admin API for providers with the API of OpenAI, their models, and the address of Ollama. A change applies to the next request. A server on this computer (vLLM, LM Studio) is local: the egress mode `local-only` allows it.
+- `PUT /admin/egress` also changes the mode. `EGRESS_LOCKED=true` keeps the mode of the installation.
+
+### Fixed
+- The image owns `/var/lib/evenbeam-gateway`. Before, the gateway could not save a change to a Docker volume.
+
+
 ## 1.0.0 (2026-12-22)
 
 ### Changed
